@@ -174,6 +174,58 @@ func (c *compiledGraph) closure(seed []bool) []bool {
 	return done
 }
 
+// closureCounted is closure with a firing count (FF-14): firings is
+// the number of derivation paths that fired, reaching zero unmet
+// prerequisites, including empty paths that fire at once. The
+// returned set is identical to closure; the count is the
+// "expansions" measure for closure benchmark cells. It mirrors
+// closure exactly, with a counter at each firing site, so the two
+// can never drift apart unnoticed: the FF-14 tests assert the sets
+// agree on every shipped sheet.
+func (c *compiledGraph) closureCounted(seed []bool) ([]bool, int) {
+	done := seed
+	if len(done) < c.n {
+		grown := make([]bool, c.n)
+		copy(grown, done)
+		done = grown
+	}
+	scratch := make([]int, len(c.pathNode), len(c.pathNode)+c.n)
+	remaining := scratch
+	queue := scratch[len(scratch):len(scratch):cap(scratch)]
+	for i := 0; i < c.n; i++ {
+		if done[i] {
+			queue = append(queue, i)
+		}
+	}
+	for pi, members := range c.pathMembers {
+		remaining[pi] = len(members)
+	}
+	firings := 0
+	for _, pi := range c.emptyPaths {
+		if node := c.pathNode[pi]; !done[node] {
+			done[node] = true
+			queue = append(queue, node)
+			firings++
+		}
+	}
+	for head := 0; head < len(queue); head++ {
+		id := queue[head]
+		for _, pi := range c.waiting[id] {
+			node := c.pathNode[pi]
+			if done[node] {
+				continue
+			}
+			remaining[pi]--
+			if remaining[pi] == 0 {
+				done[node] = true
+				queue = append(queue, node)
+				firings++
+			}
+		}
+	}
+	return done, firings
+}
+
 // closureBits is the bitset form of closure, for the branch search:
 // the derivation closure of known, with indices in Graph.Nodes
 // order. The returned bitset is freshly allocated on every call.
