@@ -503,6 +503,27 @@ func (g *Graph) Closure(known map[string]bool) map[string]bool {
 	return out
 }
 
+// ClosureCounted is Closure with a firing count (FF-14): firings is
+// the number of derivation paths that fired during the run. The
+// returned set is identical to Closure; the count is the
+// "expansions" measure for closure benchmark cells.
+func (g *Graph) ClosureCounted(known map[string]bool) (map[string]bool, int) {
+	seed := make([]bool, len(g.Nodes))
+	for i, n := range g.Nodes {
+		if known[n] {
+			seed[i] = true
+		}
+	}
+	done, firings := g.compiledForm().closureCounted(seed)
+	out := make(map[string]bool, len(g.Nodes))
+	for i, n := range g.Nodes {
+		if done[i] {
+			out[n] = true
+		}
+	}
+	return out, firings
+}
+
 // Witnesses returns a derivation witness DAG: for every formula in
 // Closure(known) that is not already in the known set, one satisfied
 // prerequisite set (a whole derivation path). Roots and already known
@@ -1148,11 +1169,34 @@ type CoveragePoint struct {
 // curve is a single point (0, 1.0). Older code divided by the node count
 // here and produced NaN; every fraction is now finite and JSON-safe.
 func (g *Graph) CoverageCurve() []CoveragePoint {
+	curve, _ := g.coverageCurveCounted()
+	return curve
+}
+
+// CoverageCurveCounted is CoverageCurve with a closure-call count
+// (FF-14): calls is the number of Closure evaluations the greedy
+// replay performed, which is the "expansions" measure for
+// coverage-curve benchmark cells. The returned curve is identical
+// to CoverageCurve.
+func (g *Graph) CoverageCurveCounted() ([]CoveragePoint, int) {
+	return g.coverageCurveCounted()
+}
+
+// coverageCurveCounted is the shared greedy replay behind
+// CoverageCurve and CoverageCurveCounted. Every Closure evaluation
+// is counted, including the initial one and the final failing round
+// when the greedy gain reaches zero before full coverage.
+func (g *Graph) coverageCurveCounted() ([]CoveragePoint, int) {
 	if len(g.Nodes) == 0 {
-		return []CoveragePoint{{K: 0, Fraction: 1.0}}
+		return []CoveragePoint{{K: 0, Fraction: 1.0}}, 0
+	}
+	calls := 0
+	closure := func(mem map[string]bool) map[string]bool {
+		calls++
+		return g.Closure(mem)
 	}
 	mem := map[string]bool{}
-	known := g.Closure(mem)
+	known := closure(mem)
 	total := float64(len(g.Nodes))
 	curve := []CoveragePoint{{K: 0, Fraction: float64(len(known)) / total}}
 	for len(known) < len(g.Nodes) {
@@ -1166,7 +1210,7 @@ func (g *Graph) CoverageCurve() []CoveragePoint {
 				trial[k] = true
 			}
 			trial[n] = true
-			gain := len(g.Closure(trial)) - len(known)
+			gain := len(closure(trial)) - len(known)
 			if gain > bestGain || (gain == bestGain && n < best) {
 				best, bestGain = n, gain
 			}
@@ -1175,13 +1219,13 @@ func (g *Graph) CoverageCurve() []CoveragePoint {
 			break
 		}
 		mem[best] = true
-		known = g.Closure(mem)
+		known = closure(mem)
 		curve = append(curve, CoveragePoint{
 			K:        len(curve),
 			Fraction: float64(len(known)) / total,
 		})
 	}
-	return curve
+	return curve, calls
 }
 
 // Stats bundles the headline numbers for a sheet.

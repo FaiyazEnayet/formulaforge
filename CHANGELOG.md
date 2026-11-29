@@ -1,6 +1,31 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+- Performance observability and experiment runner (FF-14). A Go-only
+  benchmark harness (`internal/research` plus the
+  `formulaforge-research` command) measures closure, coverage curve,
+  and exact target search on six predeclared graph families with
+  seeded generation and fixed target, prior, and known
+  distributions: sparse chains, dense AND, multiple alternative OR
+  paths, high shared intermediates, disconnected components, and
+  adversarial broad target sets. Each cell runs 5 cold and 5 warm
+  repetitions and records wall time, bytes and allocations per
+  operation, expansions, sampled peak memory, timeout fraction, and
+  correctness status, annotated with machine, Go version, and
+  commit, in a canonical JSON/CSV schema with a plot-ready
+  long-form CSV. Correctness is checked independently: closures
+  against a rescan fixpoint, curves against an independent greedy
+  replay, solver optima against exhaustive enumeration. The baseline
+  profile is retained in `docs/research/` (36 cells, all verified
+  or verified-optimal, timeout fraction 0.00, 0 missing timestamps
+  or seeds) and documented in `docs/research/benchmarks.md`. The
+  engine itself is unchanged apart from counting instrumentation
+  (`Graph.ClosureCounted`, `Graph.CoverageCurveCounted`); no speed
+  improvement is claimed. Regression tests
+  `TestStage3Formulaforge14` and
+  `TestStage3Formulaforge14Instrumentation` added, plus
+  `BenchmarkStage3Formulaforge14*` benchmarks.
 ### Changed
 - Compiled closure computation (FF-05). Derivation paths are now
   compiled once into reverse incidence lists
