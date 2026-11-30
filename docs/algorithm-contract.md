@@ -270,18 +270,28 @@ node and time budgets. Closures inside the search run on memoized
 bitsets instead of fresh maps, and residuals are picked in
 deterministic topological order (lowest rank, ties by id), so a
 fixed sheet and budget always give the same result. The result
-carries a proof status: `optimal` when the search ran to
-completion, `budget-exhausted` when a node or time budget stopped
-it, and `canceled` when the context was canceled. On a stopped
-search the returned set is the best feasible incumbent found so
-far, and the lower and upper bounds always bracket the optimum:
+carries a proof-status enum: `OPTIMAL` when the search ran to
+completion, `BUDGET_EXHAUSTED` when a node or time budget stopped
+it, and `FEASIBLE_UNPROVEN` when it stopped any other way (for
+example the context was canceled). On a stopped search the returned
+set is the best feasible incumbent found so far, and the lower and
+upper bounds always bracket the optimum:
 the lower bound is the minimum over budget-cut subtrees of
 memorizations made plus one per residual root (a root has no
 derivation path and can only be memorized), clamped to the
 incumbent. A stopped search is never reported exact, even when
-the gap is zero. With no budget the result is exact and identical
-to `MinMemorizeFor`. The `graph --target` command exposes the
-budgets as `--search-nodes` and `--search-timeout`.
+the gap is zero. Every result also carries a validated feasibility
+witness (`FeasibilityWitness`, checked by
+`CheckFeasibilityWitness`): the derivation step for every formula
+the set derives, whose replay derives every target. The witness
+proves coverage only; it is not an optimality certificate, and
+exactness is claimed only when the complete search proves
+optimality. Nodes expanded, nodes pruned by the incumbent bound or
+the memo, and elapsed time are tracked separately. With no budget
+the result is exact and identical to `MinMemorizeFor`. The
+`graph --target` command exposes the budgets as `--search-nodes`
+and `--search-timeout`, and reports the proof status, the counters,
+and the witness replay result.
 
 ### CoverageCurve (heuristic)
 

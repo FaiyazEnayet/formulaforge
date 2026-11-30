@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Added
+- Budgeted target solver with truth-preserving status and witnesses (FF-06). The bounded search result now carries a proof-status enum (`OPTIMAL`, `FEASIBLE_UNPROVEN`, `BUDGET_EXHAUSTED`): a canceled search with a feasible incumbent reports `FEASIBLE_UNPROVEN`, and a stopped search never reports `OPTIMAL`. Every result also carries a validated feasibility witness (`Graph.FeasibilityWitness`, checked by `Graph.CheckFeasibilityWitness`): the derivation step for every formula the set derives, whose replay derives every target. The witness proves coverage only, never optimality; exactness is claimed only when the complete search proves it. Nodes expanded, nodes pruned by the incumbent bound or the memo, and elapsed time are tracked separately. The `graph --target` command reports the proof status, the counters, and the witness replay result, and states plainly that a stopped search is feasible but not proven smallest. Regression test `TestStage3Formulaforge06` added.
 - Performance observability and experiment runner (FF-14). A Go-only
   benchmark harness (`internal/research` plus the
   `formulaforge-research` command) measures closure, coverage curve,

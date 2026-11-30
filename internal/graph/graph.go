@@ -701,6 +701,128 @@ type SearchBudget struct {
 	MaxDuration time.Duration
 }
 
+// ProofStatus is the proof status of a bounded search result: what
+// the search actually proved about its returned set. It is the
+// authoritative claim; a valid feasibility witness proves coverage
+// only, never optimality, so only a completed search reports
+// ProofOptimal.
+type ProofStatus string
+
+const (
+	// ProofOptimal means the search ran to completion: the set is
+	// an optimum and LowerBound == UpperBound == len(Set).
+	ProofOptimal ProofStatus = "OPTIMAL"
+	// ProofFeasibleUnproven means the search stopped before
+	// completion (for example the context was canceled) while
+	// holding a feasible incumbent: the set derives every target,
+	// but nothing is proven about its size.
+	ProofFeasibleUnproven ProofStatus = "FEASIBLE_UNPROVEN"
+	// ProofBudgetExhausted means a node or time budget stopped the
+	// search while holding a feasible incumbent: the set derives
+	// every target, the bounds bracket the optimum, but the set is
+	// not proven smallest.
+	ProofBudgetExhausted ProofStatus = "BUDGET_EXHAUSTED"
+)
+
+// FeasibilityWitness is the validated evidence that a memorize set
+// covers its targets: the set, the prior knowledge it builds on,
+// and the derivation step chosen for every formula the set derives
+// (one whole derivation path each, as in Witnesses). Replaying it
+// with CheckFeasibilityWitness derives every target. It proves
+// feasibility only: it says nothing about whether a smaller set
+// would also cover the targets.
+type FeasibilityWitness struct {
+	Set         []string
+	Prior       []string
+	Targets     []string
+	Derivations map[string][]string
+}
+
+// FeasibilityWitness builds the feasibility witness for set: the
+// derivation step for every formula that prior knowledge plus set
+// derives. It is an error when the set does not derive every
+// target, and when any id in targets, prior, or set is unknown.
+func (g *Graph) FeasibilityWitness(targets, prior, set []string) (FeasibilityWitness, error) {
+	ids := make(map[string]bool, len(g.Nodes))
+	for _, n := range g.Nodes {
+		ids[n] = true
+	}
+	for _, t := range targets {
+		if !ids[t] {
+			return FeasibilityWitness{}, fmt.Errorf("unknown formula id: %s", t)
+		}
+	}
+	for _, p := range prior {
+		if !ids[p] {
+			return FeasibilityWitness{}, fmt.Errorf("unknown prior id: %s", p)
+		}
+	}
+	for _, m := range set {
+		if !ids[m] {
+			return FeasibilityWitness{}, fmt.Errorf("unknown formula id: %s", m)
+		}
+	}
+	known := toSet(prior)
+	for _, m := range set {
+		known[m] = true
+	}
+	closed := g.Closure(known)
+	for _, t := range targets {
+		if !closed[t] {
+			return FeasibilityWitness{}, fmt.Errorf("memorize set %v does not derive target %s", set, t)
+		}
+	}
+	return FeasibilityWitness{
+		Set:         append([]string{}, set...),
+		Prior:       append([]string{}, prior...),
+		Targets:     append([]string{}, targets...),
+		Derivations: g.Witnesses(known),
+	}, nil
+}
+
+// CheckFeasibilityWitness replays a feasibility witness: every
+// derivation step must be one whole derivation path whose
+// prerequisites are themselves known or witnessed, every formula
+// the set derives must carry a step, and the replay must derive
+// every listed target. Any witness that fails a check is rejected;
+// a witness that passes proves the set covers the targets, and
+// nothing more.
+func (g *Graph) CheckFeasibilityWitness(w FeasibilityWitness) error {
+	ids := make(map[string]bool, len(g.Nodes))
+	for _, n := range g.Nodes {
+		ids[n] = true
+	}
+	for _, t := range w.Targets {
+		if !ids[t] {
+			return fmt.Errorf("witness lists unknown target id: %s", t)
+		}
+	}
+	for _, p := range w.Prior {
+		if !ids[p] {
+			return fmt.Errorf("witness lists unknown prior id: %s", p)
+		}
+	}
+	for _, m := range w.Set {
+		if !ids[m] {
+			return fmt.Errorf("witness lists unknown formula id: %s", m)
+		}
+	}
+	known := toSet(w.Prior)
+	for _, m := range w.Set {
+		known[m] = true
+	}
+	if err := g.CheckWitnesses(known, w.Derivations); err != nil {
+		return err
+	}
+	closed := g.Closure(known)
+	for _, t := range w.Targets {
+		if !closed[t] {
+			return fmt.Errorf("witness replay does not derive target %s", t)
+		}
+	}
+	return nil
+}
+
 // BoundedSearchResult is the outcome of MinMemorizeForBounded.
 //
 // Set is always a feasible memorize set: Closure(prior + Set) derives
@@ -709,13 +831,31 @@ type SearchBudget struct {
 // search stopped early, Set is the best incumbent found so far,
 // Exact is false, and LowerBound <= optimum <= UpperBound with
 // Gap() = UpperBound - LowerBound. A stopped search is never reported
-// exact: check Exact (or Status()) rather than the gap.
+// exact: check Exact (or Proof) rather than the gap.
+//
+// Proof is the proof status: ProofOptimal when the search ran to
+// completion, ProofBudgetExhausted when a node or time budget stopped
+// it, and ProofFeasibleUnproven when it stopped any other way (for
+// example the context was canceled). Witness is the validated
+// feasibility witness for Set: replaying it derives every target.
+// The witness proves coverage only; it is not an optimality
+// certificate.
+//
+// NodesExpanded counts search nodes expanded and NodesPruned counts
+// nodes cut by the incumbent bound or by the memo, tracked
+// separately; NodesVisited equals NodesExpanded. Elapsed is the wall
+// time the search took.
 type BoundedSearchResult struct {
 	Set             []string
 	Exact           bool
+	Proof           ProofStatus
+	Witness         FeasibilityWitness
 	LowerBound      int
 	UpperBound      int
 	NodesVisited    int
+	NodesExpanded   int
+	NodesPruned     int
+	Elapsed         time.Duration
 	BudgetExhausted bool
 	Canceled        bool
 }
@@ -726,9 +866,13 @@ func (r BoundedSearchResult) Gap() int {
 	return r.UpperBound - r.LowerBound
 }
 
-// Status reports the proof status of the result: "optimal" when the
-// search ran to completion, "budget-exhausted" when a node or time
-// budget stopped it, and "canceled" when the context was canceled.
+// Status reports the proof status of the result as a lowercase
+// string: "optimal" when the search ran to completion,
+// "budget-exhausted" when a node or time budget stopped it, and
+// "canceled" when the context was canceled. Proof carries the same
+// claim as the ProofStatus enum; a canceled search reports
+// ProofFeasibleUnproven there, since its incumbent is feasible but
+// unproven.
 func (r BoundedSearchResult) Status() string {
 	if r.Exact {
 		return "optimal"
@@ -746,12 +890,19 @@ func (r BoundedSearchResult) Status() string {
 // deterministic topological order (lowest rank, ties by id).
 //
 // On budget exhaustion it returns the best incumbent found so far
-// with an honest lower and upper bound, Exact false, and
-// BudgetExhausted true. On context cancellation it returns the
-// incumbent found so far, Canceled true, and the context error. The
+// with an honest lower and upper bound, Exact false,
+// BudgetExhausted true, and Proof ProofBudgetExhausted. On context
+// cancellation it returns the incumbent found so far, Canceled
+// true, Proof ProofFeasibleUnproven, and the context error. The
 // incumbent is always feasible, and the bounds always bracket the
-// optimum. With no budget the search runs to completion and the
-// result is exact, identical to MinMemorizeFor.
+// optimum. Every result carries the proof-status enum (Proof), a
+// validated feasibility witness (Witness) whose replay derives the
+// targets, and the search counters: nodes expanded, nodes pruned by
+// the incumbent bound or the memo, and elapsed time. The witness
+// proves coverage only, never optimality: exactness is claimed only
+// when the search ran to completion. With no budget the search runs
+// to completion and the result is exact, identical to
+// MinMemorizeFor.
 func (g *Graph) MinMemorizeForBounded(ctx context.Context, targets []string, prior []string, budget SearchBudget) (BoundedSearchResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -784,26 +935,47 @@ func (g *Graph) MinMemorizeForBounded(ctx context.Context, targets []string, pri
 	upper := g.MinMemorizeSet(prior)
 	s.best = &bbBest{set: upper, size: len(upper)}
 	if len(need) == 0 {
-		return BoundedSearchResult{Set: []string{}, Exact: true}, nil
+		w, err := g.FeasibilityWitness(targets, prior, []string{})
+		if err != nil {
+			return BoundedSearchResult{}, err
+		}
+		return BoundedSearchResult{
+			Set:     []string{},
+			Exact:   true,
+			Proof:   ProofOptimal,
+			Witness: w,
+			Elapsed: time.Since(s.start),
+		}, nil
 	}
 	s.branch(s.bitsOf(sortedKeys(need)), newBitSet(len(g.Nodes)), s.bitsOf(sortedKeys(priorSet)))
+	w, err := g.FeasibilityWitness(targets, prior, s.best.set)
+	if err != nil {
+		return BoundedSearchResult{}, err
+	}
 	res := BoundedSearchResult{
-		Set:          s.best.set,
-		UpperBound:   s.best.size,
-		NodesVisited: s.nodes,
-		Canceled:     s.canceled,
+		Set:           s.best.set,
+		UpperBound:    s.best.size,
+		NodesVisited:  s.nodes,
+		NodesExpanded: s.nodes,
+		NodesPruned:   s.pruned,
+		Elapsed:       time.Since(s.start),
+		Witness:       w,
+		Canceled:      s.canceled,
 	}
 	if s.canceled {
 		res.LowerBound = s.lowerBound()
+		res.Proof = ProofFeasibleUnproven
 		return res, ctx.Err()
 	}
 	if s.exhausted {
 		res.BudgetExhausted = true
 		res.LowerBound = s.lowerBound()
+		res.Proof = ProofBudgetExhausted
 		return res, nil
 	}
 	res.Exact = true
 	res.LowerBound = s.best.size
+	res.Proof = ProofOptimal
 	return res, nil
 }
 
@@ -937,6 +1109,7 @@ type bbSearch struct {
 	closureRuns int
 	closureHits int
 	nodes       int
+	pruned      int // nodes cut by the incumbent bound or the memo
 	exhausted   bool
 	canceled    bool
 	frontierLB  int // minimum lower bound over budget-cut nodes; -1 when none recorded
@@ -1024,12 +1197,14 @@ func (s *bbSearch) branch(need, mem, prior bitSet) {
 		return
 	}
 	if mem.count() >= s.best.size {
+		s.pruned++
 		return
 	}
 	// Same residual need and known set reached with no more
 	// memorizations cannot lead to a better solution.
 	key := resid.key() + "|" + known.key()
 	if prev, ok := s.memo[key]; ok && prev <= mem.count() {
+		s.pruned++
 		return
 	}
 	s.memo[key] = mem.count()
