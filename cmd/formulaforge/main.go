@@ -165,14 +165,18 @@ func main() {
 					if err != nil {
 						fatal(err)
 					}
-					fmt.Printf("  set covering targets (%d, %s):\n", len(res.Set), res.Status())
+					fmt.Printf("  set covering targets (%d, %s):\n", len(res.Set), res.Proof)
 					for _, id := range res.Set {
 						f, _ := sheet.ByID(id)
 						fmt.Printf("    - %s\n", f.Name)
 					}
-					fmt.Printf("  search: %s (lower bound %d, upper bound %d, gap %d, nodes visited %d)\n", res.Status(), res.LowerBound, res.UpperBound, res.Gap(), res.NodesVisited)
+					fmt.Printf("  search: %s (lower bound %d, upper bound %d, gap %d, expanded %d, pruned %d, elapsed %s)\n", res.Proof, res.LowerBound, res.UpperBound, res.Gap(), res.NodesExpanded, res.NodesPruned, res.Elapsed)
+					if err := g.CheckFeasibilityWitness(res.Witness); err != nil {
+						fatal(err)
+					}
+					fmt.Printf("  witness replay: all %d targets derived from the set\n", len(targets))
 					if !res.Exact {
-						fmt.Println("  note: the search stopped on its budget, so this set is feasible but not proven smallest")
+						fmt.Println("  note: the search stopped early, so this set is feasible but not proven smallest; the witness proves coverage only, not optimality")
 					}
 					return
 				}
@@ -185,6 +189,14 @@ func main() {
 					f, _ := sheet.ByID(id)
 					fmt.Printf("    - %s\n", f.Name)
 				}
+				w, err := g.FeasibilityWitness(targets, nil, ms)
+				if err != nil {
+					fatal(err)
+				}
+				if err := g.CheckFeasibilityWitness(w); err != nil {
+					fatal(err)
+				}
+				fmt.Printf("  witness replay: all %d targets derived from the set (smallest because the search ran to completion)\n", len(targets))
 			}
 		},
 	}
