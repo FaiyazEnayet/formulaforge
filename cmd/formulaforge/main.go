@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -17,6 +19,7 @@ import (
 	"github.com/FaiyazEnayet/formulaforge/internal/gif"
 	"github.com/FaiyazEnayet/formulaforge/internal/graph"
 	"github.com/FaiyazEnayet/formulaforge/internal/models"
+	"github.com/FaiyazEnayet/formulaforge/internal/planner"
 	"github.com/FaiyazEnayet/formulaforge/internal/practice"
 	"github.com/FaiyazEnayet/formulaforge/internal/render"
 	"github.com/FaiyazEnayet/formulaforge/internal/search"
@@ -94,6 +97,60 @@ func main() {
 			if err != nil {
 				fatal(err)
 			}
+			var tp *targetPlan
+			if tg, _ := cmd.Flags().GetString("target"); tg != "" {
+				var targets []string
+				for _, t := range strings.Split(tg, ",") {
+					if t = strings.TrimSpace(t); t != "" {
+						targets = append(targets, t)
+					}
+				}
+				maxNodes, _ := cmd.Flags().GetInt("search-nodes")
+				maxDur, _ := cmd.Flags().GetDuration("search-timeout")
+				if maxNodes > 0 || maxDur > 0 {
+					res, err := g.MinMemorizeForBounded(context.Background(), targets, nil, graph.SearchBudget{MaxNodes: maxNodes, MaxDuration: maxDur})
+					if err != nil {
+						fatal(err)
+					}
+					w, err := g.DerivationWitnessFor(res)
+					if err != nil {
+						fatal(err)
+					}
+					if err := g.ReplayWitness(w); err != nil {
+						fatal(err)
+					}
+					tp = &targetPlan{targets: targets, set: res.Set, proof: res.Proof, exact: res.Exact, witness: w, bounded: true, lowerBound: res.LowerBound, upperBound: res.UpperBound, nodesExpanded: res.NodesExpanded, nodesPruned: res.NodesPruned, elapsed: res.Elapsed}
+				} else {
+					ms, err := g.MinMemorizeFor(targets, nil)
+					if err != nil {
+						fatal(err)
+					}
+					w, err := g.DerivationWitness(targets, nil, ms)
+					if err != nil {
+						fatal(err)
+					}
+					w.SearchProof = graph.ProofOptimal
+					if err := g.ReplayWitness(w); err != nil {
+						fatal(err)
+					}
+					tp = &targetPlan{targets: targets, set: ms, proof: graph.ProofOptimal, exact: true, witness: w}
+				}
+			}
+			var cmp *planner.Comparison
+			if spec, _ := cmd.Flags().GetString("compare"); spec != "" {
+				if tp == nil {
+					fatal(fmt.Errorf("--compare needs --target"))
+				}
+				perturbations, err := parsePerturbationSpecs(spec)
+				if err != nil {
+					fatal(err)
+				}
+				c, err := planner.Compare(g, tp.targets, nil, nil, perturbations)
+				if err != nil {
+					fatal(err)
+				}
+				cmp = &c
+			}
 			asJSON, _ := cmd.Flags().GetBool("json")
 			out, _ := cmd.Flags().GetString("output")
 			if asJSON {
@@ -126,6 +183,12 @@ func main() {
 					},
 					"top_leverage": top,
 				}
+				if tp != nil {
+					payload["target_plan"] = witnessJSON(sheet, tp)
+				}
+				if cmp != nil {
+					payload["counterfactual"] = cmp
+				}
 				if out == "" {
 					out = args[0] + ".graph.json"
 				}
@@ -151,52 +214,27 @@ func main() {
 				f, _ := sheet.ByID(id)
 				fmt.Printf("    - %s\n", f.Name)
 			}
-			if tg, _ := cmd.Flags().GetString("target"); tg != "" {
-				var targets []string
-				for _, t := range strings.Split(tg, ",") {
-					if t = strings.TrimSpace(t); t != "" {
-						targets = append(targets, t)
-					}
+			if tp != nil {
+				if tp.bounded {
+					fmt.Printf("  set covering targets (%d, %s):\n", len(tp.set), tp.proof)
+				} else {
+					fmt.Printf("  smallest set covering targets (%d):\n", len(tp.set))
 				}
-				maxNodes, _ := cmd.Flags().GetInt("search-nodes")
-				maxDur, _ := cmd.Flags().GetDuration("search-timeout")
-				if maxNodes > 0 || maxDur > 0 {
-					res, err := g.MinMemorizeForBounded(context.Background(), targets, nil, graph.SearchBudget{MaxNodes: maxNodes, MaxDuration: maxDur})
-					if err != nil {
-						fatal(err)
-					}
-					fmt.Printf("  set covering targets (%d, %s):\n", len(res.Set), res.Proof)
-					for _, id := range res.Set {
-						f, _ := sheet.ByID(id)
-						fmt.Printf("    - %s\n", f.Name)
-					}
-					fmt.Printf("  search: %s (lower bound %d, upper bound %d, gap %d, expanded %d, pruned %d, elapsed %s)\n", res.Proof, res.LowerBound, res.UpperBound, res.Gap(), res.NodesExpanded, res.NodesPruned, res.Elapsed)
-					if err := g.CheckFeasibilityWitness(res.Witness); err != nil {
-						fatal(err)
-					}
-					fmt.Printf("  witness replay: all %d targets derived from the set\n", len(targets))
-					if !res.Exact {
-						fmt.Println("  note: the search stopped early, so this set is feasible but not proven smallest; the witness proves coverage only, not optimality")
-					}
-					return
-				}
-				ms, err := g.MinMemorizeFor(targets, nil)
-				if err != nil {
-					fatal(err)
-				}
-				fmt.Printf("  smallest set covering targets (%d):\n", len(ms))
-				for _, id := range ms {
+				for _, id := range tp.set {
 					f, _ := sheet.ByID(id)
 					fmt.Printf("    - %s\n", f.Name)
 				}
-				w, err := g.FeasibilityWitness(targets, nil, ms)
-				if err != nil {
-					fatal(err)
+				if tp.bounded {
+					fmt.Printf("  search: %s (lower bound %d, upper bound %d, gap %d, expanded %d, pruned %d, elapsed %s)\n", tp.proof, tp.lowerBound, tp.upperBound, tp.upperBound-tp.lowerBound, tp.nodesExpanded, tp.nodesPruned, tp.elapsed)
 				}
-				if err := g.CheckFeasibilityWitness(w); err != nil {
-					fatal(err)
+				fmt.Printf("  witness replay: all %d targets derived from the set\n", len(tp.targets))
+				if tp.bounded && !tp.exact {
+					fmt.Println("  note: the search stopped early, so this set is feasible but not proven smallest; the witness proves coverage only, not optimality")
 				}
-				fmt.Printf("  witness replay: all %d targets derived from the set (smallest because the search ran to completion)\n", len(targets))
+				printWitness(sheet, tp.witness)
+				if cmp != nil {
+					printComparison(cmp)
+				}
 			}
 		},
 	}
@@ -204,6 +242,7 @@ func main() {
 	graphCmd.Flags().String("target", "", "comma-separated formula ids: print the smallest memorize set covering just those")
 	graphCmd.Flags().Int("search-nodes", 0, "with --target: stop the exact search after this many branch nodes (0 = no cap)")
 	graphCmd.Flags().Duration("search-timeout", 0, "with --target: stop the exact search after this long (0 = no cap)")
+	graphCmd.Flags().String("compare", "", "with --target: comma-separated perturbations to compare, e.g. remove-edge:c:t1,add-prior:c,set-cost:c:5")
 	graphCmd.Flags().StringP("output", "o", "", "output file for --json")
 	root.AddCommand(graphCmd)
 
@@ -452,6 +491,178 @@ func main() {
 func fatal(err error) {
 	fmt.Fprintln(os.Stderr, "error:", err)
 	os.Exit(1)
+}
+
+// targetPlan is the result of a --target search: the memorize set,
+// the proof status of the search that produced it, and the
+// derivation witness explaining it.
+type targetPlan struct {
+	targets       []string
+	set           []string
+	proof         graph.ProofStatus
+	exact         bool
+	witness       graph.DerivationWitness
+	bounded       bool
+	lowerBound    int
+	upperBound    int
+	nodesExpanded int
+	nodesPruned   int
+	elapsed       time.Duration
+}
+
+func formulaName(sheet *models.Sheet, id string) string {
+	if f, err := sheet.ByID(id); err == nil {
+		return f.Name
+	}
+	return id
+}
+
+// printWitness prints a derivation witness as ordered rule firings
+// with provenance and statuses, plus the uncertainty flag.
+func printWitness(sheet *models.Sheet, w graph.DerivationWitness) {
+	fmt.Printf("  derivation witness (%d steps, in study order):\n", len(w.Steps))
+	for i, step := range w.Steps {
+		prereqs := make([]string, 0, len(step.Prerequisites))
+		for _, p := range step.Prerequisites {
+			prereqs = append(prereqs, formulaName(sheet, p))
+		}
+		provenance := ""
+		if step.Statement != "" || step.Reference != "" {
+			provenance = fmt.Sprintf(" [%s | %s]", step.Statement, step.Reference)
+		}
+		assumed := ""
+		if step.Assumptions != "" {
+			assumed = fmt.Sprintf(" (assumes: %s)", step.Assumptions)
+		}
+		fmt.Printf("    %d. %s from %s%s (%s)%s\n", i+1, formulaName(sheet, step.Formula), strings.Join(prereqs, ", "), provenance, step.Status, assumed)
+	}
+	for _, status := range []graph.FormulaStatus{graph.StatusKnown, graph.StatusMemorized, graph.StatusDerived, graph.StatusAssumed} {
+		var ids []string
+		for id, s := range w.Statuses {
+			if s == status {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		sort.Strings(ids)
+		names := make([]string, 0, len(ids))
+		for _, id := range ids {
+			names = append(names, formulaName(sheet, id))
+		}
+		fmt.Printf("  %s: %s\n", status, strings.Join(names, ", "))
+	}
+	if w.Uncertain {
+		fmt.Printf("  uncertainty: %d formulas in this plan carry unreviewed derivation paths: %s\n", len(w.UncertainFormulas), strings.Join(w.UncertainFormulas, ", "))
+	} else {
+		fmt.Println("  uncertainty: none, every edge in this plan is reviewed")
+	}
+	if w.CertifiedOptimal() {
+		fmt.Println("  proof: OPTIMAL, the search ran to completion, so this set is proven smallest; the witness on its own proves coverage only")
+	} else if w.SearchProof != "" {
+		fmt.Printf("  proof: %s, the witness proves coverage only, not optimality\n", w.SearchProof)
+	}
+}
+
+// witnessJSON renders a target plan as structured output.
+func witnessJSON(sheet *models.Sheet, tp *targetPlan) map[string]any {
+	w := tp.witness
+	steps := make([]map[string]any, 0, len(w.Steps))
+	for _, step := range w.Steps {
+		prereqs := make([]map[string]string, 0, len(step.Prerequisites))
+		for _, p := range step.Prerequisites {
+			prereqs = append(prereqs, map[string]string{"id": p, "name": formulaName(sheet, p)})
+		}
+		steps = append(steps, map[string]any{
+			"formula":       step.Formula,
+			"name":          formulaName(sheet, step.Formula),
+			"prerequisites": prereqs,
+			"rule_index":    step.RuleIndex,
+			"statement":     step.Statement,
+			"reference":     step.Reference,
+			"assumptions":   step.Assumptions,
+			"status":        string(step.Status),
+		})
+	}
+	statuses := map[string]string{}
+	for id, s := range w.Statuses {
+		statuses[id] = string(s)
+	}
+	return map[string]any{
+		"targets":            tp.targets,
+		"memorize_set":       tp.set,
+		"proof":              string(tp.proof),
+		"certified_optimal":  w.CertifiedOptimal(),
+		"steps":              steps,
+		"statuses":           statuses,
+		"uncertain":          w.Uncertain,
+		"uncertain_formulas": w.UncertainFormulas,
+	}
+}
+
+// parsePerturbationSpecs parses --compare specs: remove-edge:FROM:TO,
+// add-prior:ID, remove-prior:ID, set-cost:ID:N.
+func parsePerturbationSpecs(spec string) ([]planner.Perturbation, error) {
+	var out []planner.Perturbation
+	for _, part := range strings.Split(spec, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		fields := strings.Split(part, ":")
+		switch fields[0] {
+		case "remove-edge":
+			if len(fields) != 3 {
+				return nil, fmt.Errorf("bad perturbation %q, want remove-edge:FROM:TO", part)
+			}
+			out = append(out, planner.Perturbation{Kind: planner.PerturbRemoveEdge, From: fields[1], To: fields[2]})
+		case "add-prior":
+			if len(fields) != 2 {
+				return nil, fmt.Errorf("bad perturbation %q, want add-prior:ID", part)
+			}
+			out = append(out, planner.Perturbation{Kind: planner.PerturbAddPrior, ID: fields[1]})
+		case "remove-prior":
+			if len(fields) != 2 {
+				return nil, fmt.Errorf("bad perturbation %q, want remove-prior:ID", part)
+			}
+			out = append(out, planner.Perturbation{Kind: planner.PerturbRemovePrior, ID: fields[1]})
+		case "set-cost":
+			if len(fields) != 3 {
+				return nil, fmt.Errorf("bad perturbation %q, want set-cost:ID:N", part)
+			}
+			n, err := strconv.Atoi(fields[2])
+			if err != nil {
+				return nil, fmt.Errorf("bad perturbation %q: cost is not a number", part)
+			}
+			out = append(out, planner.Perturbation{Kind: planner.PerturbSetCost, ID: fields[1], Cost: n})
+		default:
+			return nil, fmt.Errorf("unknown perturbation %q", fields[0])
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("--compare needs at least one perturbation")
+	}
+	return out, nil
+}
+
+// printComparison prints a counterfactual comparison against its baseline.
+func printComparison(cmp *planner.Comparison) {
+	fmt.Printf("  counterfactuals (baseline: %d formulas, cost %d):\n", len(cmp.Baseline.MemorizeSet), cmp.Baseline.Cost)
+	for _, ch := range cmp.Changes {
+		if !ch.Changed {
+			fmt.Printf("    %s: no change (set %v, cost %d)\n", ch.Perturbation, ch.Plan.MemorizeSet, ch.Plan.Cost)
+			continue
+		}
+		added, removed := "none", "none"
+		if len(ch.Added) > 0 {
+			added = strings.Join(ch.Added, ", ")
+		}
+		if len(ch.Removed) > 0 {
+			removed = strings.Join(ch.Removed, ", ")
+		}
+		fmt.Printf("    %s: set %v (size %+d, cost %+d); added %s; removed %s\n", ch.Perturbation, ch.Plan.MemorizeSet, ch.SizeDelta, ch.CostDelta, added, removed)
+	}
 }
 
 func readLine(in *bufio.Reader) string {

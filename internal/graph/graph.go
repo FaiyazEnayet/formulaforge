@@ -42,6 +42,15 @@
 //     tie-breaking is a sorted initial ready queue, then readiness
 //     (FIFO) order; it is not the lexicographically smallest
 //     topological order. Rankings break ties by id ascending.
+//   - A derivation witness (witness.go, FF-10) explains a target
+//     plan as ordered rule firings with provenance and distinct
+//     known, memorized, derived, and assumed statuses; the
+//     independent replayer verifies every step against the graph
+//     and the sheet. A witness proves coverage only, never
+//     optimality; optimality is claimed only by a search that ran
+//     to completion. The uncertainty flag marks plans whose
+//     derivation cone touches an unreviewed edge, and no
+//     probability is ever claimed without calibration.
 package graph
 
 import (
