@@ -3,8 +3,32 @@
 ## [Unreleased]
 ### Added
 - Explainable derivation witnesses, uncertainty, and counterfactual plans (FF-10). A target plan now carries a deterministic derivation witness (`Graph.DerivationWitness` in `internal/graph/witness.go`): the ordered rule firings that derive every target, each with its whole derivation path, the licensing rule's statement, reference, and assumptions, and one distinct status per formula (known, memorized, derived, or assumed, where assumed means the licensing rule states assumptions). An independent replayer (`Graph.ReplayWitness`) verifies every step against the graph and the sheet without trusting the witness: it rejects steps that are not whole certified derivation paths, steps with wrong provenance or status, steps out of topological order, missing steps, and steps citing conceptual prerequisites as derivations. A graph uncertainty flag marks plans whose target derivation cone touches an unreviewed edge; no probability is ever claimed. A witness proves coverage only, never optimality: optimality is reported only from the search that produced the set, and a stopped search still reports feasible but not proven smallest. Plan comparison (`internal/planner/counterfactual.go`) reports how the memorize set and cost move under controlled edge removals, prior-knowledge changes, and cost changes, using an exact cost-aware search checked against exhaustive enumeration; every compared plan carries a witness that replays cleanly. The `graph --target` command prints the witness and accepts `--compare` perturbations, with the same data in `--json` structured output, and the behavior is documented in `docs/research/ff10-derivation-witnesses.md` with plan changes reproduced on the shipped sheets. Regression tests `TestStage3Formulaforge10` and `TestStage3Formulaforge10Counterfactual` added.
-- Budgeted target solver with truth-preserving status and witnesses (FF-06). The bounded search result now carries a proof-status enum (`OPTIMAL`, `FEASIBLE_UNPROVEN`, `BUDGET_EXHAUSTED`): a canceled search with a feasible incumbent reports `FEASIBLE_UNPROVEN`, and a stopped search never reports `OPTIMAL`. Every result also carries a validated feasibility witness (`Graph.FeasibilityWitness`, checked by `Graph.CheckFeasibilityWitness`): the derivation step for every formula the set derives, whose replay derives every target. The witness proves coverage only, never optimality; exactness is claimed only when the complete search proves it. Nodes expanded, nodes pruned by the incumbent bound or the memo, and elapsed time are tracked separately. The `graph --target` command reports the proof status, the counters, and the witness replay result, and states plainly that a stopped search is feasible but not proven smallest. Regression test `TestStage3Formulaforge06` added.
-- Performance observability and experiment runner (FF-14). A Go-only
+- Budgeted target solver with truth-preserving status and witnesses (FF-06). The bounded search result now carries a proof-status enum (`OPTIMAL`, `FEASIBLE_UNPROVEN`, `BUDGET_EXHAUSTED`): a canceled search with a feasible incumbent reports `FEASIBLE_UNPROVEN`, and a stopped search never reports `OPTIMAL`. Every result also carries a validated feasibility witness (`Graph.FeasibilityWitness`, checked by `Graph.CheckFeasibilityWitness`): the derivation step for every formula the set derives, whose replay derives every target. The witness proves coverage only, never optimality; exactness is claimed only when the complete search proves it. Nodes expanded, nodes pruned by the incumbent bound or the memo, and elapsed time are tracked separately. The `graph --target` command reports the proof status, the counters, and the witness replay result, and states plainly that a stopped search is feasible but not proven smallest. Regression test `TestStage3Formulaforge06` added.- Consistent AND/OR semantics in every question and export (FF-03).
+  One shared, read-only derivation explanation
+  (`Sheet.DerivationExplanation`) now carries a formula's certified
+  alternative conjunctive paths, its unreviewed paths, and its
+  concept links kept separate, and every question generator,
+  renderer, and exporter reads it. The derive quiz grades an
+  answer against every certified path, so any one complete path
+  scores a perfect 1.0 while a partial path or the union of the
+  alternatives does not; an answer matching only an unreviewed
+  path scores 0. Order questions are asked only about mandatory
+  pairs (`Graph.Required`, `Graph.MustPrecede`): a formula that
+  only appears in one alternative path is never presented as
+  something that must be learned first. HTML, LaTeX, PDF, and
+  Anki render grouped alternatives with an explicit OR and AND
+  within each path, never as one mandatory list, with concept
+  links shown separately as ideas worth learning first. The
+  dashboard payload carries the grouped paths, the unreviewed
+  paths, and a root flag alongside the flat union used for graph
+  edges, and its detail panel renders the groups. A formula whose
+  only paths are alternatives is never described as a foundation
+  formula. The showcase file was regenerated for the new payload
+  fields; the built dashboard HTML regeneration is queued for the
+  owner dashboard step. Regression tests
+  `TestStage3Formulaforge03*` added in models, graph, practice,
+  render, Anki, and dashboard, plus one updated expectation in
+  the FF-02 render test for the explicit AND join.- Performance observability and experiment runner (FF-14). A Go-only
   benchmark harness (`internal/research` plus the
   `formulaforge-research` command) measures closure, coverage curve,
   and exact target search on six predeclared graph families with

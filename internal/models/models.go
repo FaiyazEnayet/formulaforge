@@ -182,26 +182,88 @@ func (s *Sheet) ByID(id string) (*Formula, error) {
 	return f, nil
 }
 
+// DerivationExplanation is the shared read-only explanation of how
+// one formula can be derived. Every question generator, renderer,
+// and exporter reads the same object, so the AND/OR semantics agree
+// everywhere: Paths is the list of alternative conjunctive paths
+// (certified only, primary first), each path a set of formulas that
+// together suffice; UncertifiedPaths lists the paths whose rule is
+// still under review, which are never presented as proven;
+// ConceptLinks lists the conceptual prerequisites separately, as
+// ideas worth learning first, never as derivation. IsRoot is true
+// only when the formula has no derivation path at all, certified or
+// not, so a formula whose only paths are alternatives is never
+// described as a root. All lists are copies; mutating them cannot
+// change the sheet.
+type DerivationExplanation struct {
+	Paths            [][]string
+	UncertifiedPaths [][]string
+	ConceptLinks     []string
+	IsRoot           bool
+}
+
+// DerivationExplanation builds the shared explanation for a formula.
+func (s *Sheet) DerivationExplanation(f *Formula) DerivationExplanation {
+	paths := f.CertifiedPaths()
+	if paths == nil {
+		paths = [][]string{}
+	}
+	unrev := f.UncertifiedPaths()
+	if unrev == nil {
+		unrev = [][]string{}
+	}
+	links := append([]string{}, f.ConceptualPrerequisites...)
+	sort.Strings(links)
+	if links == nil {
+		links = []string{}
+	}
+	return DerivationExplanation{
+		Paths:            paths,
+		UncertifiedPaths: unrev,
+		ConceptLinks:     links,
+		IsRoot:           len(f.AllPaths()) == 0,
+	}
+}
+
+// Names maps formula ids to display names, falling back to the id
+// itself when a formula is not on the sheet.
+func (s *Sheet) Names(ids []string) []string {
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if f, err := s.ByID(id); err == nil {
+			out = append(out, f.Name)
+		} else {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // DerivationDisplay splits a formula's derivation into display
 // names: the first certified path (the "Builds on" line) and the
 // members of its unreviewed paths (the "under review" line). Names
 // come from the sheet; an id with no formula on the sheet (impossible
 // on a loaded sheet) falls back to the id itself.
+//
+// It is a convenience view over DerivationExplanation for callers
+// that only need the first path; renderers that show alternatives
+// use DerivationExplanation directly so no path is hidden.
 func (s *Sheet) DerivationDisplay(f *Formula) (certified, unreviewed []string) {
-	name := func(id string) string {
-		if other, err := s.ByID(id); err == nil {
-			return other.Name
+	expl := s.DerivationExplanation(f)
+	if len(expl.Paths) > 0 {
+		certified = s.Names(expl.Paths[0])
+	}
+	seen := map[string]bool{}
+	for _, p := range expl.UncertifiedPaths {
+		for _, id := range p {
+			if !seen[id] {
+				seen[id] = true
+				unreviewed = append(unreviewed, id)
+			}
 		}
-		return id
 	}
-	if paths := f.CertifiedPaths(); len(paths) > 0 {
-		for _, d := range paths[0] {
-			certified = append(certified, name(d))
-		}
-	}
-	for _, d := range f.UncertifiedMembers() {
-		unreviewed = append(unreviewed, name(d))
-	}
+	sort.Strings(unreviewed)
+	unreviewed = s.Names(unreviewed)
 	return certified, unreviewed
 }
 
