@@ -42,8 +42,18 @@ type nodePayload struct {
 	Prereqs           []string `json:"prereqs"`
 	Children          []string `json:"children"`
 	ConceptualPrereqs []string `json:"conceptual_prereqs"`
-	Unreviewed        bool     `json:"unreviewed"`
-	Order             int      `json:"order"`
+	// Paths carries the certified alternative derivation paths, one
+	// conjunctive group each, so the explorer can show the OR
+	// between alternatives instead of flattening the union in
+	// Prereqs into one mandatory list. UnreviewedPaths carries the
+	// paths still under review. IsRoot is true only for a formula
+	// with no derivation path at all, so an alternative-only
+	// formula is never presented as a foundation formula.
+	Paths           [][]string `json:"paths"`
+	UnreviewedPaths [][]string `json:"unreviewed_paths"`
+	IsRoot          bool       `json:"is_root"`
+	Unreviewed      bool       `json:"unreviewed"`
+	Order           int        `json:"order"`
 }
 
 type edgePayload struct {
@@ -142,6 +152,15 @@ func payloadFor(sheet *models.Sheet) (*sheetPayload, error) {
 		sort.Strings(pre)
 		ch := append([]string{}, g.Children[f.ID]...)
 		sort.Strings(ch)
+		expl := sheet.DerivationExplanation(f)
+		paths := append([][]string{}, expl.Paths...)
+		if paths == nil {
+			paths = [][]string{}
+		}
+		unrevPaths := append([][]string{}, expl.UncertifiedPaths...)
+		if unrevPaths == nil {
+			unrevPaths = [][]string{}
+		}
 		nodes[f.ID] = nodePayload{
 			Name: f.Name, Topic: f.Topic, Color: tcolor[f.Topic],
 			X: xs[f.ID], Y: ys[f.ID], Level: levels[f.ID],
@@ -149,6 +168,7 @@ func payloadFor(sheet *models.Sheet) (*sheetPayload, error) {
 			Latex: f.Latex, Desc: f.Description,
 			Prereqs: pre, Children: ch, Order: pos[f.ID],
 			ConceptualPrereqs: append([]string{}, g.Conceptual[f.ID]...),
+			Paths: paths, UnreviewedPaths: unrevPaths, IsRoot: expl.IsRoot,
 			Unreviewed: f.HasUnreviewedDerivation(),
 		}
 	}

@@ -85,6 +85,43 @@ knowing only `r` derives `t`, and knowing only `a` does not (the AND
 path also needs `b`). `Ancestors(t)` reporting `a` and `b` does not
 mean either is required.
 
+## Consistent AND/OR semantics
+
+The derivation engine is not the only place that must respect the
+AND/OR rule. Every question and export reads one shared,
+read-only explanation of a formula
+(`Sheet.DerivationExplanation`): its certified alternative
+conjunctive paths in source order, its unreviewed paths, and its
+concept links kept in a separate list. A formula is a root only
+when it has no derivation path at all, so a formula whose only
+paths are alternatives is never described as a foundation formula.
+
+- **Derive quiz** (`practice.CheckDerive`): an answer is scored
+  against every certified path and keeps the best F1, so naming
+  any one complete path scores a perfect 1.0, while a partial path
+  or the union of the alternatives scores below 1.0. An answer
+  matching only an unreviewed path scores 0.
+- **Order quiz** (`practice.GenOrderQuestions`): a pair is asked
+  only when the first formula is mandatory for the second, that is,
+  it appears in every derivation tree of the second
+  (`Graph.Required`, `Graph.MustPrecede`). A formula is required
+  for another when it is in the intersection, over all paths, of
+  the union over each path's members of the member plus the
+  member's required set. A structural ancestor that only appears
+  in one alternative path is never asked as mandatory. On a sheet
+  with no alternative paths every structural ancestor is required,
+  so the pool is unchanged there.
+- **Exports** (HTML, LaTeX, PDF, Anki, dashboard payload): the
+  grouped paths are shown with an explicit OR between
+  alternatives and AND within a path, never flattened into one
+  mandatory list. Concept links are shown separately as ideas
+  worth learning first, never as derivation. The dashboard payload
+  carries the grouped paths (`paths`), the unreviewed paths
+  (`unreviewed_paths`), and the root flag (`is_root`) alongside
+  the flat union (`prereqs`), which the graph edges still use.
+  Anki keeps two rows per formula; the grouping is preserved in
+  the front text, since TSV has no structure for it.
+
 ## Typed relationships
 
 Derivation paths and pedagogical links are different claims, and

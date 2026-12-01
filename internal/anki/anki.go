@@ -12,6 +12,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"os"
+	"sort"
 
 	"github.com/FaiyazEnayet/formulaforge/internal/models"
 )
@@ -37,13 +38,35 @@ func ExportTSV(sheet *models.Sheet, path string) (int, error) {
 	rows := 0
 	for i := range sheet.Formulas {
 		f := &sheet.Formulas[i]
+		// The front names the derivation the same way the other
+		// exporters do: alternative paths grouped with an explicit
+		// OR, never flattened into one mandatory list, with
+		// under-review paths and concept links in their own notes.
+		expl := sheet.DerivationExplanation(f)
 		prereq := ""
-		cert, unrev := sheet.DerivationDisplay(f)
-		if len(cert) > 0 {
-			prereq = " (Builds on: " + join(cert, ", ") + ")"
+		if len(expl.Paths) > 0 {
+			var ways []string
+			for _, p := range expl.Paths {
+				ways = append(ways, join(sheet.Names(p), " and "))
+			}
+			prereq = " (Builds on: " + join(ways, "; or ") + ")"
 		}
-		if len(unrev) > 0 {
-			prereq += " (Derivation under review: " + join(unrev, ", ") + ")"
+		if len(expl.UncertifiedPaths) > 0 {
+			seen := map[string]bool{}
+			var unrev []string
+			for _, p := range expl.UncertifiedPaths {
+				for _, id := range p {
+					if !seen[id] {
+						seen[id] = true
+						unrev = append(unrev, id)
+					}
+				}
+			}
+			sort.Strings(unrev)
+			prereq += " (Derivation under review: " + join(sheet.Names(unrev), ", ") + ")"
+		}
+		if len(expl.ConceptLinks) > 0 {
+			prereq += " (Worth learning first: " + join(sheet.Names(expl.ConceptLinks), ", ") + ")"
 		}
 		front := f.Name + prereq
 		if f.Description != "" {

@@ -367,7 +367,8 @@ func TestStage3Formulaforge02(t *testing.T) {
 		if !strings.Contains(t3front, "under review") {
 			t.Errorf("Anki front for Tee Three does not mark the derivation as under review: %q", t3front)
 		}
-		if !strings.Contains(t1front, "Builds on: Alpha, Beta") {
+		// FF-03: members of one path are joined with an explicit AND.
+		if !strings.Contains(t1front, "Builds on: Alpha and Beta") {
 			t.Errorf("Anki front for Tee One = %q, want the certified Builds on note", t1front)
 		}
 	})

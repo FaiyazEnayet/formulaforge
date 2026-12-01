@@ -386,7 +386,8 @@ func main() {
 				switch q.Type {
 				case practice.TypeDerive:
 					fmt.Printf("\nDERIVE: '%s' builds on which formulas?\n", nameOf[q.Formula])
-					fmt.Println("  (comma-separated ids; available: " + strings.Join(sortedKeys(g.Nodes), ", ") + ")")
+					fmt.Println("  (comma-separated ids; name one complete set that together derives it)")
+					fmt.Println("  (available: " + strings.Join(sortedKeys(g.Nodes), ", ") + ")")
 					line := readLine(in)
 					return strings.Split(line, ",")
 				case practice.TypeOrder:
@@ -408,11 +409,13 @@ func main() {
 			fmt.Printf("\nscore: %d/%d\n", summary.Correct, summary.Total)
 			for _, r := range summary.Results {
 				if !r.OK && r.Question.Type == practice.TypeDerive {
-					truth := make([]string, 0, len(r.Derive.Truth))
-					for _, t := range r.Derive.Truth {
-						truth = append(truth, nameOf[t])
+					f, _ := sheet.ByID(r.Question.Formula)
+					expl := sheet.DerivationExplanation(f)
+					var ways []string
+					for _, p := range expl.Paths {
+						ways = append(ways, strings.Join(sheet.Names(p), " and "))
 					}
-					fmt.Printf("  miss: %s -> %s\n", nameOf[r.Question.Formula], strings.Join(truth, ", "))
+					fmt.Printf("  miss: %s -> %s\n", nameOf[r.Question.Formula], strings.Join(ways, "  OR  "))
 				}
 			}
 		},

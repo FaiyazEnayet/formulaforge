@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"html"
 	"os"
+	"sort"
 	"strings"
 	"text/template"
 
@@ -54,6 +55,45 @@ footer { margin-top: 2.5rem; padding-top: 1rem; border-top: 1px solid #dde3ee;
   .card { break-inside: avoid; background: #fff; border: 1px solid #ddd; }
 }
 `
+
+// derivationGroups returns the shared derivation explanation of a
+// formula as display-name groups: one group per certified
+// alternative path (each group is conjunctive), the sorted members
+// of its unreviewed paths, and its concept links, plus whether the
+// formula is a foundation formula with no derivation path at all.
+// Every renderer uses this one function, so the grouping and the
+// OR between alternatives agree across HTML, LaTeX, and PDF.
+func derivationGroups(sheet *models.Sheet, f *models.Formula) (groups [][]string, underReview, concepts []string, isRoot bool) {
+	expl := sheet.DerivationExplanation(f)
+	for _, p := range expl.Paths {
+		groups = append(groups, sheet.Names(p))
+	}
+	seen := map[string]bool{}
+	var unrevIDs []string
+	for _, p := range expl.UncertifiedPaths {
+		for _, id := range p {
+			if !seen[id] {
+				seen[id] = true
+				unrevIDs = append(unrevIDs, id)
+			}
+		}
+	}
+	sort.Strings(unrevIDs)
+	underReview = sheet.Names(unrevIDs)
+	concepts = sheet.Names(expl.ConceptLinks)
+	return groups, underReview, concepts, expl.IsRoot
+}
+
+// joinPathGroups renders path groups as text: members of one path
+// joined by " and ", alternative paths joined by "; or ", so the
+// alternatives are never read as one mandatory list.
+func joinPathGroups(groups [][]string) string {
+	var ways []string
+	for _, g := range groups {
+		ways = append(ways, strings.Join(g, " and "))
+	}
+	return strings.Join(ways, "; or ")
+}
 
 // HTML renders a full standalone HTML page for a sheet.
 func HTML(sheet *models.Sheet) (string, error) {
@@ -99,22 +139,43 @@ func HTML(sheet *models.Sheet) (string, error) {
 				b.WriteString("<p class='desc'>" + html.EscapeString(f.Description) + "</p>\n")
 			}
 			b.WriteString("<div class='meta'>\n")
-			// Only a certified path is presented as a derivation.
-			// An unreviewed path is labeled as under review, never
-			// as a proven "Builds on" claim.
-			cert, unrev := sheet.DerivationDisplay(f)
-			if len(cert) > 0 {
-				b.WriteString("Builds on: ")
-				for _, n := range cert {
-					b.WriteString("<span class='chip'>" + html.EscapeString(n) + "</span>")
+			// Only certified paths are presented as derivations, grouped
+			// with an explicit OR between alternatives, never as one
+			// mandatory AND list. An unreviewed path is labeled as
+			// under review, never as a proven "Builds on" claim.
+			// Concept links are shown separately, never as derivation.
+			groups, unrev, concepts, isRoot := derivationGroups(sheet, f)
+			if len(groups) > 0 {
+				if len(groups) > 1 {
+					b.WriteString("Builds on (any one path): ")
+				} else {
+					b.WriteString("Builds on: ")
+				}
+				for pi, grp := range groups {
+					if pi > 0 {
+						b.WriteString(" <em>or</em> ")
+					}
+					for ni, n := range grp {
+						if ni > 0 {
+							b.WriteString(" and ")
+						}
+						b.WriteString("<span class='chip'>" + html.EscapeString(n) + "</span>")
+					}
 				}
 				b.WriteString("\n")
-			} else if len(f.DerivesFrom) == 0 && len(f.AltDerivesFrom) == 0 {
+			} else if isRoot {
 				b.WriteString("Foundation formula — learn first\n")
 			}
 			if len(unrev) > 0 {
 				b.WriteString("Derivation under review: ")
 				for _, n := range unrev {
+					b.WriteString("<span class='chip'>" + html.EscapeString(n) + "</span>")
+				}
+				b.WriteString("\n")
+			}
+			if len(concepts) > 0 {
+				b.WriteString("Worth learning first: ")
+				for _, n := range concepts {
 					b.WriteString("<span class='chip'>" + html.EscapeString(n) + "</span>")
 				}
 				b.WriteString("\n")
@@ -218,24 +279,34 @@ func Latex(sheet *models.Sheet) (string, error) {
 			if f.Topic != topic {
 				continue
 			}
-			line := "Foundation formula."
-			cert, unrev := sheet.DerivationDisplay(f)
-			if len(cert) > 0 {
-				names := make([]string, 0, len(cert))
-				for _, n := range cert {
-					names = append(names, texEscape(n))
+			groups, unrev, concepts, isRoot := derivationGroups(sheet, f)
+			escapeAll := func(names []string) []string {
+				out := make([]string, 0, len(names))
+				for _, n := range names {
+					out = append(out, texEscape(n))
 				}
-				line = "Builds on: " + strings.Join(names, ", ") + "."
+				return out
+			}
+			var parts []string
+			if len(groups) > 0 {
+				esc := make([][]string, 0, len(groups))
+				for _, g := range groups {
+					esc = append(esc, escapeAll(g))
+				}
+				parts = append(parts, "Builds on: "+joinPathGroups(esc)+".")
 			}
 			if len(unrev) > 0 {
-				names := make([]string, 0, len(unrev))
-				for _, n := range unrev {
-					names = append(names, texEscape(n))
-				}
-				if line == "Foundation formula." {
-					line = "Derivation under review: " + strings.Join(names, ", ") + "."
+				parts = append(parts, "Derivation under review: "+strings.Join(escapeAll(unrev), ", ")+".")
+			}
+			if len(concepts) > 0 {
+				parts = append(parts, "Worth learning first: "+strings.Join(escapeAll(concepts), ", ")+".")
+			}
+			line := strings.Join(parts, " ")
+			if isRoot {
+				if line == "" {
+					line = "Foundation formula."
 				} else {
-					line += " Derivation under review: " + strings.Join(names, ", ") + "."
+					line = "Foundation formula. " + line
 				}
 			}
 			tt.Formulas = append(tt.Formulas, texFormula{
@@ -323,14 +394,20 @@ func PDF(sheet *models.Sheet, path string) (PDFInfo, error) {
 					pdf.SetTextColor(51, 51, 51)
 					pdf.MultiCell(0, 5, f.Description, "", "L", false)
 				}
-				cert, unrev := sheet.DerivationDisplay(f)
+				groups, unrev, concepts, isRoot := derivationGroups(sheet, f)
 				pdf.SetFont("Helvetica", "I", 8.5)
 				pdf.SetTextColor(74, 111, 165)
-				if len(cert) > 0 {
-					pdf.CellFormat(0, 6, "Builds on: "+strings.Join(cert, ", "), "", 1, "L", false, 0, "")
+				if len(groups) > 0 {
+					pdf.CellFormat(0, 6, "Builds on: "+joinPathGroups(groups), "", 1, "L", false, 0, "")
 				}
 				if len(unrev) > 0 {
 					pdf.CellFormat(0, 6, "Derivation under review: "+strings.Join(unrev, ", "), "", 1, "L", false, 0, "")
+				}
+				if len(concepts) > 0 {
+					pdf.CellFormat(0, 6, "Worth learning first: "+strings.Join(concepts, ", "), "", 1, "L", false, 0, "")
+				}
+				if isRoot {
+					pdf.CellFormat(0, 6, "Foundation formula.", "", 1, "L", false, 0, "")
 				}
 				pdf.Ln(4)
 			}

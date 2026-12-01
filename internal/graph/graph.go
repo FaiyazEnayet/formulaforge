@@ -20,6 +20,11 @@
 //     (ConceptualAncestors, ConceptualDescendants) but never enter
 //     Paths, Prereqs, or Children, so they can never grant
 //     derivability.
+//   - Required holds the mandatory ancestors: a formula is required
+//     for another when it appears in every derivation tree of that
+//     formula. Order questions (MustPrecede) are asked only about
+//     required pairs; a structural ancestor that only appears in
+//     one alternative path is never presented as mandatory.
 //   - Only certified derivation rules enter the graph: Paths holds
 //     the certified paths (see models.Formula.CertifiedPaths). A path
 //     whose rule status is "unreviewed" is not a proof claim, so its
@@ -73,6 +78,7 @@ type Graph struct {
 	Paths              map[string][][]string // node -> certified derivation paths; empty means root
 	Conceptual         map[string][]string   // node -> conceptual prerequisites (sorted, never derivability)
 	ConceptualChildren map[string][]string   // node -> formulas listing it as a conceptual prerequisite
+	Required           map[string][]string   // node -> formulas in every derivation tree of the node (sorted)
 	compiled           *compiledGraph        // compiled derivation paths for forward-chaining closures (FF-05)
 }
 
@@ -97,6 +103,7 @@ func newGraph(sheet *models.Sheet, certifiedOnly bool) *Graph {
 		Paths:              map[string][][]string{},
 		Conceptual:         map[string][]string{},
 		ConceptualChildren: map[string][]string{},
+		Required:           map[string][]string{},
 	}
 	for _, f := range sheet.Formulas {
 		g.Nodes = append(g.Nodes, f.ID)
@@ -171,10 +178,101 @@ func newGraph(sheet *models.Sheet, certifiedOnly bool) *Graph {
 	for n := range g.ConceptualChildren {
 		sort.Strings(g.ConceptualChildren[n])
 	}
+	// Required ancestors: the formulas that appear in every
+	// derivation tree of a node (see computeRequired). They are the
+	// only pairs an order question may call mandatory.
+	g.Required = g.computeRequired()
 	// Compile the derivation paths once for forward-chaining
 	// closures (FF-05); Closure and the branch search share it.
 	g.compiled = compileGraph(g)
 	return g
+}
+
+// computeRequired returns, for every node, the sorted list of
+// formulas that appear in every derivation tree of that node.
+//
+// A derivation tree of a formula picks one of its certified paths,
+// then a derivation tree for each member of that path. A formula a
+// is required for b when every such tree contains a. For one fixed
+// path, a appears in every tree exactly when some member m of the
+// path is a itself or has a required for m, so the per-path set is
+// the union over members of ({m} plus the member's required set),
+// and the required set of b is the intersection of those per-path
+// sets. Roots require nothing. Members precede their formula in
+// topological order, so one pass in that order computes every set.
+// On a cyclic union graph the topological order fails and every
+// required set is empty: no order claim is made about a cyclic
+// sheet.
+//
+// This is strictly narrower than structural ancestry: a formula
+// that only appears in one alternative path is not required, and
+// neither is an ancestor reachable only through such a path. On a
+// sheet with no alternative paths, every structural ancestor is
+// required and Required agrees with Ancestors.
+func (g *Graph) computeRequired() map[string][]string {
+	out := make(map[string][]string, len(g.Nodes))
+	order, err := g.TopoOrder()
+	if err != nil {
+		for _, n := range g.Nodes {
+			out[n] = []string{}
+		}
+		return out
+	}
+	req := make(map[string]map[string]bool, len(g.Nodes))
+	for _, n := range order {
+		paths := g.Paths[n]
+		if len(paths) == 0 {
+			req[n] = map[string]bool{}
+			out[n] = []string{}
+			continue
+		}
+		var acc map[string]bool
+		for i, p := range paths {
+			u := map[string]bool{}
+			for _, m := range p {
+				u[m] = true
+				for r := range req[m] {
+					u[r] = true
+				}
+			}
+			if i == 0 {
+				acc = u
+			} else {
+				for k := range acc {
+					if !u[k] {
+						delete(acc, k)
+					}
+				}
+			}
+		}
+		req[n] = acc
+		list := make([]string, 0, len(acc))
+		for k := range acc {
+			list = append(list, k)
+		}
+		sort.Strings(list)
+		out[n] = list
+	}
+	return out
+}
+
+// RequiredAncestors returns the formulas that must be learned
+// before id: those appearing in every derivation tree of id. The
+// returned list is a sorted copy.
+func (g *Graph) RequiredAncestors(id string) []string {
+	return append([]string{}, g.Required[id]...)
+}
+
+// MustPrecede reports whether a must be learned before b: a appears
+// in every derivation tree of b. A structural ancestor that only
+// appears in one alternative path does not satisfy this.
+func (g *Graph) MustPrecede(a, b string) bool {
+	for _, r := range g.Required[b] {
+		if r == a {
+			return true
+		}
+	}
+	return false
 }
 
 // ConceptualPrereqs returns the conceptual prerequisites of a node:

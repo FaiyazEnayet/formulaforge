@@ -53,13 +53,18 @@ func GenDeriveQuestions(g *graph.Graph, n int, seed int64) []Question {
 	return out
 }
 
-// GenOrderQuestions picks pairs (a, b) where a is a strict ancestor of b.
+// GenOrderQuestions picks pairs (a, b) where a must be learned
+// before b: a appears in every derivation tree of b. A structural
+// ancestor that only appears in one alternative derivation path is
+// never asked as mandatory, since the other path derives b without
+// it. On a sheet with no alternative paths every structural
+// ancestor qualifies, so the pool is unchanged there.
 func GenOrderQuestions(g *graph.Graph, n int, seed int64) []Question {
 	rng := rand.New(rand.NewSource(seed))
 	type pair struct{ a, b string }
 	var pairs []pair
-	for _, a := range g.Nodes {
-		for b := range g.Descendants(a) {
+	for _, b := range g.Nodes {
+		for _, a := range g.Required[b] {
 			pairs = append(pairs, pair{a, b})
 		}
 	}
@@ -93,7 +98,14 @@ func GenStateQuestions(g *graph.Graph, n int, seed int64) []Question {
 	return out
 }
 
-// DeriveResult scores a derive answer with precision/recall/F1.
+// DeriveResult scores a derive answer against the formula's
+// certified derivation paths, with AND within a path and OR across
+// paths. Truth is the best-matching complete path: the answer is
+// scored against every certified path and keeps the highest F1, so
+// naming any one complete path scores a perfect 1.0, while a
+// partial path scores below 1.0. An answer that only matches an
+// unreviewed path scores as if it matched nothing, since unreviewed
+// paths are not proof claims.
 type DeriveResult struct {
 	Truth     []string
 	Given     []string
@@ -102,47 +114,58 @@ type DeriveResult struct {
 	F1        float64
 }
 
-// CheckDerive scores the given prerequisite ids against the truth.
+// CheckDerive scores the given prerequisite ids against the truth:
+// the best-matching certified derivation path of the formula.
 func CheckDerive(g *graph.Graph, fid string, given []string) DeriveResult {
-	truth := map[string]bool{}
-	for _, p := range g.Prereqs[fid] {
-		truth[p] = true
-	}
+	paths := g.Paths[fid]
 	got := map[string]bool{}
 	for _, s := range given {
 		if t := strings.TrimSpace(s); t != "" {
 			got[t] = true
 		}
 	}
-	tp := 0
-	for id := range got {
-		if truth[id] {
-			tp++
-		}
-	}
-	precision := 0.0
-	if len(got) > 0 {
-		precision = float64(tp) / float64(len(got))
-	}
-	recall := 1.0
-	if len(truth) > 0 {
-		recall = float64(tp) / float64(len(truth))
-	}
-	f1 := 0.0
-	if precision+recall > 0 {
-		f1 = 2 * precision * recall / (precision + recall)
-	}
-	truthList := make([]string, 0, len(truth))
-	for id := range truth {
-		truthList = append(truthList, id)
-	}
-	sort.Strings(truthList)
 	givenList := make([]string, 0, len(got))
 	for id := range got {
 		givenList = append(givenList, id)
 	}
 	sort.Strings(givenList)
-	return DeriveResult{Truth: truthList, Given: givenList, Precision: precision, Recall: recall, F1: f1}
+	if len(paths) == 0 {
+		// No certified path: nothing can be derived, so no answer
+		// scores. (Derive questions are never generated for such
+		// formulas; this keeps the result honest if one is asked.)
+		return DeriveResult{Truth: []string{}, Given: givenList}
+	}
+	best := DeriveResult{F1: -1}
+	for _, path := range paths {
+		truth := map[string]bool{}
+		for _, p := range path {
+			truth[p] = true
+		}
+		tp := 0
+		for id := range got {
+			if truth[id] {
+				tp++
+			}
+		}
+		precision := 0.0
+		if len(got) > 0 {
+			precision = float64(tp) / float64(len(got))
+		}
+		recall := 1.0
+		if len(truth) > 0 {
+			recall = float64(tp) / float64(len(truth))
+		}
+		f1 := 0.0
+		if precision+recall > 0 {
+			f1 = 2 * precision * recall / (precision + recall)
+		}
+		if f1 > best.F1 {
+			truthList := append([]string{}, path...)
+			sort.Strings(truthList)
+			best = DeriveResult{Truth: truthList, Given: givenList, Precision: precision, Recall: recall, F1: f1}
+		}
+	}
+	return best
 }
 
 // CheckOrder reports whether the answer matches the expected first-learned id.
