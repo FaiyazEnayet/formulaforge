@@ -779,6 +779,88 @@ func (g *Graph) MinMemorizeSet(prior []string) []string {
 	return out
 }
 
+// greedyFeasibleSet builds a feasible memorize set greedily: while
+// some target is underived, memorize the unknown formula in the
+// targets' dependency cone whose memorization newly derives the
+// most cone formulas, ties by id. It always terminates because
+// memorizing every unknown root derives everything, and the set it
+// returns is feasible by construction. It is only ever used as an
+// incumbent seed: the search still proves optimality on its own,
+// so a greedy choice can cost nodes but never correctness.
+func (g *Graph) greedyFeasibleSet(targets []string, prior []string) []string {
+	known := g.Closure(toSet(prior))
+	cone := map[string]bool{}
+	var addCone func(id string)
+	addCone = func(id string) {
+		if cone[id] {
+			return
+		}
+		cone[id] = true
+		for _, path := range g.Paths[id] {
+			for _, p := range path {
+				addCone(p)
+			}
+		}
+	}
+	for _, t := range targets {
+		addCone(t)
+	}
+	mem := []string{}
+	inMem := map[string]bool{}
+	derived := g.Closure(unionIDSet(prior, mem))
+	for {
+		done := true
+		for _, t := range targets {
+			if !derived[t] {
+				done = false
+				break
+			}
+		}
+		if done {
+			return mem
+		}
+		best := ""
+		bestGain := -1
+		for c := range cone {
+			if known[c] || inMem[c] {
+				continue
+			}
+			trial := append(append([]string{}, mem...), c)
+			closed := g.Closure(unionIDSet(prior, trial))
+			gain := 0
+			for id := range cone {
+				if closed[id] && !derived[id] {
+					gain++
+				}
+			}
+			if gain > bestGain || (gain == bestGain && (best == "" || c < best)) {
+				best, bestGain = c, gain
+			}
+		}
+		if best == "" {
+			// No cone candidate can gain anything: fall back to
+			// memorizing every unknown root, which always derives
+			// everything.
+			return g.MinMemorizeSet(prior)
+		}
+		mem = append(mem, best)
+		inMem[best] = true
+		derived = g.Closure(unionIDSet(prior, mem))
+	}
+}
+
+// unionIDSet returns the set union of two id lists.
+func unionIDSet(a, b []string) map[string]bool {
+	out := make(map[string]bool, len(a)+len(b))
+	for _, id := range a {
+		out[id] = true
+	}
+	for _, id := range b {
+		out[id] = true
+	}
+	return out
+}
+
 // MinMemorizeFor returns the exact smallest set of formulas to memorize
 // so that every target is derivable, given prior knowledge. Each target
 // is either memorized directly or derived through one of its derivation
@@ -800,12 +882,46 @@ func (g *Graph) MinMemorizeFor(targets []string, prior []string) ([]string, erro
 	return res.Set, nil
 }
 
+// SearchOrder selects how the bounded search picks the next residual
+// formula to branch on. OrderTopological is the long-standing
+// behavior and the default; the other orders are opt-in comparisons
+// (FF-07 part 1) and change only the expansion order, never what
+// the search proves.
+type SearchOrder int
+
+const (
+	// OrderTopological branches on the topologically earliest
+	// residual, ties by id.
+	OrderTopological SearchOrder = iota
+	// OrderSharedGain branches first on the residual whose
+	// derivation unlocks the most other residual subgoals.
+	OrderSharedGain
+	// OrderScarcity branches first on the residual with the
+	// fewest derivation paths (most constrained first).
+	OrderScarcity
+)
+
 // SearchBudget caps a bounded exact search. A zero MaxNodes means no
 // node cap and a zero MaxDuration means no time cap; negative values
 // are treated the same as zero.
+//
+// Order, GreedySeed, and PackingBound are opt-in search heuristics
+// (FF-07 part 1): a zero SearchBudget runs exactly the long-standing
+// search, so the pinned budget behavior is unchanged.
 type SearchBudget struct {
 	MaxNodes    int
 	MaxDuration time.Duration
+	// Order selects the residual ordering heuristic. The zero value
+	// is OrderTopological, the long-standing behavior.
+	Order SearchOrder
+	// GreedySeed seeds the incumbent with a greedy feasible set
+	// when true; when false the incumbent starts as every unknown
+	// root, as before.
+	GreedySeed bool
+	// PackingBound prunes with the admissible packing lower bound
+	// when true; when false only the incumbent bound and the memo
+	// prune, as before.
+	PackingBound bool
 }
 
 // ProofStatus is the proof status of a bounded search result: what
@@ -994,7 +1110,11 @@ func (r BoundedSearchResult) Status() string {
 // same exact branch-and-bound search, with context cancellation and
 // node and time budgets. Closures inside the search run on memoized
 // bitsets instead of fresh maps, and residuals are picked in
-// deterministic topological order (lowest rank, ties by id).
+// deterministic topological order (lowest rank, ties by id) unless
+// SearchBudget.Order selects another heuristic. SearchBudget
+// GreedySeed and PackingBound switch on the greedy incumbent seed
+// and the admissible packing lower bound; with a zero SearchBudget
+// the search is exactly the long-standing one.
 //
 // On budget exhaustion it returns the best incumbent found so far
 // with an honest lower and upper bound, Exact false,
@@ -1037,10 +1157,6 @@ func (g *Graph) MinMemorizeForBounded(ctx context.Context, targets []string, pri
 			need[t] = true
 		}
 	}
-	// Memorizing every unknown root always derives everything, so it is
-	// a valid starting upper bound.
-	upper := g.MinMemorizeSet(prior)
-	s.best = &bbBest{set: upper, size: len(upper)}
 	if len(need) == 0 {
 		w, err := g.FeasibilityWitness(targets, prior, []string{})
 		if err != nil {
@@ -1054,6 +1170,17 @@ func (g *Graph) MinMemorizeForBounded(ctx context.Context, targets []string, pri
 			Elapsed: time.Since(s.start),
 		}, nil
 	}
+	// Memorizing every unknown root always derives everything, so it is
+	// a valid starting upper bound. With a greedy seed enabled, the
+	// incumbent starts at the smaller of the greedy feasible set and
+	// the all-roots set, so the seed is never worse than before.
+	upper := g.MinMemorizeSet(prior)
+	if s.useGreedySeed {
+		if greedy := g.greedyFeasibleSet(targets, prior); len(greedy) < len(upper) {
+			upper = greedy
+		}
+	}
+	s.best = &bbBest{set: upper, size: len(upper)}
 	s.branch(s.bitsOf(sortedKeys(need)), newBitSet(len(g.Nodes)), s.bitsOf(sortedKeys(priorSet)))
 	w, err := g.FeasibilityWitness(targets, prior, s.best.set)
 	if err != nil {
@@ -1202,40 +1329,48 @@ func unionBitSets(a, b bitSet) bitSet {
 // bbSearch is the mutable state of one bounded branch-and-bound run.
 // The graph itself is never mutated; all search state lives here.
 type bbSearch struct {
-	g           *Graph
-	ids         []string // index -> node id
-	idx         map[string]int
-	hasPaths    []bool
-	topoRank    map[string]int
-	ctx         context.Context
-	budget      SearchBudget
-	start       time.Time
-	best        *bbBest
-	memo        map[string]int
-	closureMemo map[string]bitSet
-	closureRuns int
-	closureHits int
-	nodes       int
-	pruned      int // nodes cut by the incumbent bound or the memo
-	exhausted   bool
-	canceled    bool
-	frontierLB  int // minimum lower bound over budget-cut nodes; -1 when none recorded
+	g             *Graph
+	ids           []string // index -> node id
+	idx           map[string]int
+	hasPaths      []bool
+	topoRank      map[string]int
+	order         SearchOrder
+	usePacking    bool
+	useGreedySeed bool
+	support       []bitSet // transitive prerequisite support per node index
+	ctx           context.Context
+	budget        SearchBudget
+	start         time.Time
+	best          *bbBest
+	memo          map[string]int
+	closureMemo   map[string]bitSet
+	closureRuns   int
+	closureHits   int
+	nodes         int
+	pruned        int // nodes cut by the incumbent bound, the packing bound, or the memo
+	exhausted     bool
+	canceled      bool
+	frontierLB    int // minimum lower bound over budget-cut nodes; -1 when none recorded
 }
 
 // newBoundedSearch builds the search state for g, precomputing the
-// node index; closures run on the graph's compiled paths (FF-05).
+// node index, the topological ranks, and the transitive prerequisite
+// supports; closures run on the graph's compiled paths (FF-05).
 func (g *Graph) newBoundedSearch(ctx context.Context, budget SearchBudget) *bbSearch {
 	s := &bbSearch{
-		g:           g,
-		ids:         append([]string{}, g.Nodes...),
-		idx:         make(map[string]int, len(g.Nodes)),
-		topoRank:    g.topoRankFromPaths(),
-		ctx:         ctx,
-		budget:      budget,
-		start:       time.Now(),
-		memo:        map[string]int{},
-		closureMemo: map[string]bitSet{},
-		frontierLB:  -1,
+		g:             g,
+		ids:           append([]string{}, g.Nodes...),
+		idx:           make(map[string]int, len(g.Nodes)),
+		topoRank:      g.topoRankFromPaths(),
+		order:         budget.Order,
+		usePacking:    budget.PackingBound,
+		useGreedySeed: budget.GreedySeed,
+		ctx:           ctx,
+		budget:        budget,
+		start:         time.Now(),
+		memo:          map[string]int{},
+		closureMemo:   map[string]bitSet{},
+		frontierLB:    -1,
 	}
 	for i, n := range g.Nodes {
 		s.idx[n] = i
@@ -1244,7 +1379,43 @@ func (g *Graph) newBoundedSearch(ctx context.Context, budget SearchBudget) *bbSe
 	for i, n := range g.Nodes {
 		s.hasPaths[i] = len(g.Paths[n]) > 0
 	}
+	s.support = g.supportSets(s.idx)
 	return s
+}
+
+// supportSets returns, per node index, the transitive prerequisite
+// support of that node: the node itself plus every node that can
+// appear on a derivation path below it. It is computed by fixpoint
+// iteration, so cycles are handled: the result is the least set
+// closed under "a path member's support is part of the support".
+// The packing lower bound only needs the support to be a superset
+// of the nodes whose memorization can possibly help derive the
+// node, which this is.
+func (g *Graph) supportSets(idx map[string]int) []bitSet {
+	n := len(g.Nodes)
+	sup := make([]bitSet, n)
+	for i := range sup {
+		sup[i] = newBitSet(n)
+		sup[i].set(i)
+	}
+	changed := true
+	for changed {
+		changed = false
+		for i, id := range g.Nodes {
+			for _, path := range g.Paths[id] {
+				for _, p := range path {
+					pi := idx[p]
+					for w, word := range sup[pi] {
+						if before := sup[i][w]; before|word != before {
+							sup[i][w] = before | word
+							changed = true
+						}
+					}
+				}
+			}
+		}
+	}
+	return sup
 }
 
 // bitsOf converts an id list to its index bitset.
@@ -1280,7 +1451,11 @@ func (s *bbSearch) closureBits(known bitSet) bitSet {
 // need only grows, so the search terminates. It mirrors the
 // unbounded search exactly: same seeding, same pruning, same
 // memo rule, same child order, so an unlimited budget returns the
-// same set as MinMemorizeFor.
+// same set as MinMemorizeFor. With the FF-07 opt-in heuristics
+// enabled, the residual order, the incumbent seed, and the pruning
+// bound change, but the contract is the same: an unbounded run
+// returns an optimum, and a budgeted run returns a feasible
+// incumbent with honest bounds.
 //
 // The node and time budgets and the context are checked at every
 // node. A cut node records a lower bound for its subtree instead of
@@ -1334,6 +1509,15 @@ func (s *bbSearch) branch(need, mem, prior bitSet) {
 		return
 	}
 	s.nodes++
+	// The packing lower bound is admissible: mem plus the bound is
+	// a lower bound on any completion of this subtree, so when it
+	// reaches the incumbent size no completion can improve on the
+	// incumbent and the node is pruned. The node still counts as
+	// expanded, so the counters keep their pinned meaning.
+	if s.usePacking && mem.count()+s.packingLowerBound(resid, known) >= s.best.size {
+		s.pruned++
+		return
+	}
 	r := s.pickResidual(resid)
 	// Derive r through each of its paths: every path member must be known.
 	for _, path := range s.g.Paths[s.ids[r]] {
@@ -1359,10 +1543,24 @@ func (s *bbSearch) branch(need, mem, prior bitSet) {
 	s.branch(need, mem2, prior)
 }
 
-// pickResidual returns the index of the topologically earliest
+// pickResidual returns the index of the residual node to branch on
+// next, under the search's ordering heuristic. The topological
+// order is the long-standing behavior.
+func (s *bbSearch) pickResidual(resid bitSet) int {
+	switch s.order {
+	case OrderSharedGain:
+		return s.pickSharedGain(resid)
+	case OrderScarcity:
+		return s.pickScarcity(resid)
+	default:
+		return s.pickTopological(resid)
+	}
+}
+
+// pickTopological returns the index of the topologically earliest
 // residual node, ties broken by id: the deterministic topological
 // queue order for the search.
-func (s *bbSearch) pickResidual(resid bitSet) int {
+func (s *bbSearch) pickTopological(resid bitSet) int {
 	best := -1
 	for i := range s.ids {
 		if !resid.has(i) {
@@ -1374,6 +1572,118 @@ func (s *bbSearch) pickResidual(resid bitSet) int {
 		}
 	}
 	return best
+}
+
+// pickSharedGain returns the residual whose derivation unlocks the
+// most other residual subgoals: the residual r maximizing the count
+// of other residuals q with r in the transitive support of q.
+// Ties go to the topologically earlier node, then by id.
+func (s *bbSearch) pickSharedGain(resid bitSet) int {
+	best := -1
+	bestGain := -1
+	for i := range s.ids {
+		if !resid.has(i) {
+			continue
+		}
+		gain := 0
+		for j := range s.ids {
+			if j == i || !resid.has(j) {
+				continue
+			}
+			if s.support[j].has(i) {
+				gain++
+			}
+		}
+		if best < 0 || gain > bestGain ||
+			(gain == bestGain && (s.topoRank[s.ids[i]] < s.topoRank[s.ids[best]] ||
+				(s.topoRank[s.ids[i]] == s.topoRank[s.ids[best]] && s.ids[i] < s.ids[best]))) {
+			best, bestGain = i, gain
+		}
+	}
+	return best
+}
+
+// pickScarcity returns the residual with the fewest derivation
+// paths, the most constrained choice first; roots, which have no
+// path and can only become known by being memorized, come first.
+// Ties go to the topologically earlier node, then by id.
+func (s *bbSearch) pickScarcity(resid bitSet) int {
+	best := -1
+	for i := range s.ids {
+		if !resid.has(i) {
+			continue
+		}
+		if best < 0 || len(s.g.Paths[s.ids[i]]) < len(s.g.Paths[s.ids[best]]) ||
+			(len(s.g.Paths[s.ids[i]]) == len(s.g.Paths[s.ids[best]]) &&
+				(s.topoRank[s.ids[i]] < s.topoRank[s.ids[best]] ||
+					(s.topoRank[s.ids[i]] == s.topoRank[s.ids[best]] && s.ids[i] < s.ids[best]))) {
+			best = i
+		}
+	}
+	return best
+}
+
+// packingLowerBound returns an admissible lower bound on the number
+// of further memorizations needed to derive every residual node.
+//
+// For a residual r, deriving r requires memorizing at least one
+// still-unknown node in support(r): either r itself, or, for one of
+// its derivation paths, every member must become known, which
+// bottoms out in a memorization inside support(r). So residuals
+// whose unknown supports are pairwise disjoint need at least one
+// distinct memorization each. The greedy packing below takes
+// residuals in increasing unknown-support size and keeps each one
+// whose unknown support is disjoint from the supports already
+// taken; any such packing is a valid lower bound, and a larger
+// packing is a tighter one. The bound is only ever used to prune
+// when it proves the incumbent cannot be beaten.
+func (s *bbSearch) packingLowerBound(resid, known bitSet) int {
+	type candidate struct {
+		mask bitSet
+		size int
+		rank int
+		id   string
+	}
+	cands := []candidate{}
+	for i := range s.ids {
+		if !resid.has(i) {
+			continue
+		}
+		mask := s.support[i].clone()
+		for w := range known {
+			mask[w] &^= known[w]
+		}
+		if size := mask.count(); size > 0 {
+			cands = append(cands, candidate{mask: mask, size: size, rank: s.topoRank[s.ids[i]], id: s.ids[i]})
+		}
+	}
+	sort.Slice(cands, func(a, b int) bool {
+		if cands[a].size != cands[b].size {
+			return cands[a].size < cands[b].size
+		}
+		if cands[a].rank != cands[b].rank {
+			return cands[a].rank < cands[b].rank
+		}
+		return cands[a].id < cands[b].id
+	})
+	used := newBitSet(len(s.ids))
+	packed := 0
+	for _, c := range cands {
+		disjoint := true
+		for w := range c.mask {
+			if c.mask[w]&used[w] != 0 {
+				disjoint = false
+				break
+			}
+		}
+		if disjoint {
+			packed++
+			for w := range c.mask {
+				used[w] |= c.mask[w]
+			}
+		}
+	}
+	return packed
 }
 
 // recordFrontier records the lower bound of one budget-cut subtree:
