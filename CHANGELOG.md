@@ -52,6 +52,30 @@
   `TestStage3Formulaforge14` and
   `TestStage3Formulaforge14Instrumentation` added, plus
   `BenchmarkStage3Formulaforge14*` benchmarks.
+- Dominance pruning, compact memo states, and component
+  decomposition in the exact optimizer (FF-07 part 2). The
+  branch-and-bound search now drops a state only when a fully
+  explored state covers no more residual need, knows at least as
+  much, and memorized no more, so the returned set is unchanged;
+  the memo stores states either as string keys or as hash buckets
+  over the residual and known bitsets, with entries compared by
+  full bitsets, so both representations prune identically; and
+  independent dependency components are solved as shared-state
+  sub-searches with their own incumbents. Each technique alone and
+  in combination returns the same optimum as the baseline on 360
+  generated cases across five graph families, checked against
+  exhaustive enumeration with zero tolerance, with the same optimum
+  under relabeled ids. An independent exact solver, implemented
+  separately for offline cross-checks only, agrees with the
+  optimizer and exhaustive enumeration on 80 generated cases and
+  6 hand-built fixtures. Held-out benchmarks (n = 16 to 28) show
+  no node regression in any configuration (worst case x1.00) and
+  only bounded bookkeeping cost; dominance prunes rarely and
+  decomposition fires on many small components at this scale, so
+  no speedup is claimed. The result carries two new counters,
+  `NodesPrunedDominance` and `ComponentsSolved`. Regression test
+  `TestStage3Formulaforge07Part2` added, plus
+  `BenchmarkStage3Formulaforge07Part2Solver`.
 ### Changed
 - Compiled closure computation (FF-05). Derivation paths are now
   compiled once into reverse incidence lists
