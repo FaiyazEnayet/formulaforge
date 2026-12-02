@@ -330,6 +330,39 @@ the result is exact and identical to `MinMemorizeFor`. The
 and `--search-timeout`, and reports the proof status, the counters,
 and the witness replay result.
 
+The search also runs three exactness-preserving techniques, all
+on by default: dominance pruning, compact memo states, and
+component decomposition. Dominance pruning drops a state only when
+a fully explored (closed) state covers no more residual need,
+knows at least as much, and memorized no more; a state still on the
+search stack never dominates, so the first optimal solution found
+is preserved and the returned set is unchanged. The memo stores
+states either as string keys or as FNV-1a hash buckets over the
+residual and known bitsets, with entries compared by full bitsets,
+so the two representations make identical pruning decisions and a
+hash collision can never prune wrongly. Component decomposition
+splits the residual into independent dependency components (two
+targets share a component when their derivation cones touch) and
+solves each component as a shared-state sub-search carrying its own
+incumbent; components that touch are never split. Each technique
+alone and in combination returns the same optimum as the baseline
+on 360 generated cases across five graph families, checked against
+exhaustive enumeration with zero tolerance, and the same optimum
+under relabeled ids. An independent exact solver, implemented
+separately from the search for offline cross-checks only and not
+shipped in the binary, agrees with the optimizer and with
+exhaustive enumeration on 80 generated cases and 6 hand-built
+fixtures. Held-out benchmarks (n = 16 to 28, seeds the exactness
+tests never use) report per-family nodes, wall time, and
+allocations with worst-case regressions against the baseline: no
+node regression in any configuration (worst case x1.00), and the
+techniques add only bounded bookkeeping cost. On these held-out
+graphs the search is already nearly trivial (the greedy incumbent
+and the lower bound close the gap at the root), so dominance
+prunes rarely and decomposition fires on many small components
+without changing node counts; the techniques are exactness
+insurance for harder graphs, not a speedup claim at this scale.
+
 ### CoverageCurve (heuristic)
 
 At each step, evaluates every unmemorized formula's marginal
