@@ -1066,21 +1066,26 @@ func (g *Graph) CheckFeasibilityWitness(w FeasibilityWitness) error {
 //
 // NodesExpanded counts search nodes expanded and NodesPruned counts
 // nodes cut by the incumbent bound or by the memo, tracked
-// separately; NodesVisited equals NodesExpanded. Elapsed is the wall
-// time the search took.
+// separately; NodesPrunedDominance counts nodes cut by dominance
+// pruning (FF-07 part 2), also included in NodesPruned, and
+// ComponentsSolved counts residual components solved exactly by
+// component decomposition (FF-07 part 2). NodesVisited equals
+// NodesExpanded. Elapsed is the wall time the search took.
 type BoundedSearchResult struct {
-	Set             []string
-	Exact           bool
-	Proof           ProofStatus
-	Witness         FeasibilityWitness
-	LowerBound      int
-	UpperBound      int
-	NodesVisited    int
-	NodesExpanded   int
-	NodesPruned     int
-	Elapsed         time.Duration
-	BudgetExhausted bool
-	Canceled        bool
+	Set                  []string
+	Exact                bool
+	Proof                ProofStatus
+	Witness              FeasibilityWitness
+	LowerBound           int
+	UpperBound           int
+	NodesVisited         int
+	NodesExpanded        int
+	NodesPruned          int
+	NodesPrunedDominance int
+	ComponentsSolved     int
+	Elapsed              time.Duration
+	BudgetExhausted      bool
+	Canceled             bool
 }
 
 // Gap returns UpperBound - LowerBound, the width of the honest
@@ -1116,6 +1121,13 @@ func (r BoundedSearchResult) Status() string {
 // and the admissible packing lower bound; with a zero SearchBudget
 // the search is exactly the long-standing one.
 //
+// The search runs the FF-07 part 2 techniques: closed-state
+// dominance pruning, a compact hash-keyed memo, and component
+// decomposition of independent residual needs. Each one preserves
+// the optimum, and for unbounded runs the exact set returned, so
+// they are on by default; tests run each technique alone and in
+// combination through minMemorizeForBoundedWithOpts.
+//
 // On budget exhaustion it returns the best incumbent found so far
 // with an honest lower and upper bound, Exact false,
 // BudgetExhausted true, and Proof ProofBudgetExhausted. On context
@@ -1125,12 +1137,21 @@ func (r BoundedSearchResult) Status() string {
 // optimum. Every result carries the proof-status enum (Proof), a
 // validated feasibility witness (Witness) whose replay derives the
 // targets, and the search counters: nodes expanded, nodes pruned by
-// the incumbent bound or the memo, and elapsed time. The witness
-// proves coverage only, never optimality: exactness is claimed only
-// when the search ran to completion. With no budget the search runs
-// to completion and the result is exact, identical to
+// the incumbent bound, the memo, or dominance pruning, components
+// solved by decomposition, and elapsed time. The witness proves
+// coverage only, never optimality: exactness is claimed only when
+// the search ran to completion. With no budget the search runs to
+// completion and the result is exact, identical to
 // MinMemorizeFor.
 func (g *Graph) MinMemorizeForBounded(ctx context.Context, targets []string, prior []string, budget SearchBudget) (BoundedSearchResult, error) {
+	return g.minMemorizeForBoundedWithOpts(ctx, targets, prior, budget, defaultSearchOpts())
+}
+
+// minMemorizeForBoundedWithOpts is MinMemorizeForBounded with the
+// FF-07 part 2 techniques selected explicitly. Production callers
+// use MinMemorizeForBounded (all techniques on); tests use this
+// hook to run each technique alone and in combination.
+func (g *Graph) minMemorizeForBoundedWithOpts(ctx context.Context, targets []string, prior []string, budget SearchBudget, opts searchOpts) (BoundedSearchResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -1148,7 +1169,7 @@ func (g *Graph) MinMemorizeForBounded(ctx context.Context, targets []string, pri
 			return BoundedSearchResult{}, fmt.Errorf("unknown prior id: %s", p)
 		}
 	}
-	s := g.newBoundedSearch(ctx, budget)
+	s := g.newBoundedSearchOpts(ctx, budget, opts)
 	priorSet := toSet(prior)
 	base := g.Closure(priorSet)
 	need := map[string]bool{}
@@ -1167,7 +1188,7 @@ func (g *Graph) MinMemorizeForBounded(ctx context.Context, targets []string, pri
 			Exact:   true,
 			Proof:   ProofOptimal,
 			Witness: w,
-			Elapsed: time.Since(s.start),
+			Elapsed: time.Since(s.shared.start),
 		}, nil
 	}
 	// Memorizing every unknown root always derives everything, so it is
@@ -1175,7 +1196,7 @@ func (g *Graph) MinMemorizeForBounded(ctx context.Context, targets []string, pri
 	// incumbent starts at the smaller of the greedy feasible set and
 	// the all-roots set, so the seed is never worse than before.
 	upper := g.MinMemorizeSet(prior)
-	if s.useGreedySeed {
+	if s.shared.useGreedySeed {
 		if greedy := g.greedyFeasibleSet(targets, prior); len(greedy) < len(upper) {
 			upper = greedy
 		}
@@ -1187,21 +1208,23 @@ func (g *Graph) MinMemorizeForBounded(ctx context.Context, targets []string, pri
 		return BoundedSearchResult{}, err
 	}
 	res := BoundedSearchResult{
-		Set:           s.best.set,
-		UpperBound:    s.best.size,
-		NodesVisited:  s.nodes,
-		NodesExpanded: s.nodes,
-		NodesPruned:   s.pruned,
-		Elapsed:       time.Since(s.start),
-		Witness:       w,
-		Canceled:      s.canceled,
+		Set:                  s.best.set,
+		UpperBound:           s.best.size,
+		NodesVisited:         s.shared.nodes,
+		NodesExpanded:        s.shared.nodes,
+		NodesPruned:          s.shared.pruned,
+		NodesPrunedDominance: s.shared.domPruned,
+		ComponentsSolved:     s.shared.componentsSolved,
+		Elapsed:              time.Since(s.shared.start),
+		Witness:              w,
+		Canceled:             s.shared.canceled,
 	}
-	if s.canceled {
+	if s.shared.canceled {
 		res.LowerBound = s.lowerBound()
 		res.Proof = ProofFeasibleUnproven
 		return res, ctx.Err()
 	}
-	if s.exhausted {
+	if s.shared.exhausted {
 		res.BudgetExhausted = true
 		res.LowerBound = s.lowerBound()
 		res.Proof = ProofBudgetExhausted
@@ -1326,61 +1349,26 @@ func unionBitSets(a, b bitSet) bitSet {
 	return out
 }
 
-// bbSearch is the mutable state of one bounded branch-and-bound run.
-// The graph itself is never mutated; all search state lives here.
+// bbSearch is one bounded branch-and-bound run: its own incumbent
+// (best) over the state shared with every component sub-search it
+// spawns (bbShared, in optimizer.go). The graph itself is never
+// mutated; all search state lives in the shared struct.
 type bbSearch struct {
-	g             *Graph
-	ids           []string // index -> node id
-	idx           map[string]int
-	hasPaths      []bool
-	topoRank      map[string]int
-	order         SearchOrder
-	usePacking    bool
-	useGreedySeed bool
-	support       []bitSet // transitive prerequisite support per node index
-	ctx           context.Context
-	budget        SearchBudget
-	start         time.Time
-	best          *bbBest
-	memo          map[string]int
-	closureMemo   map[string]bitSet
-	closureRuns   int
-	closureHits   int
-	nodes         int
-	pruned        int // nodes cut by the incumbent bound, the packing bound, or the memo
-	exhausted     bool
-	canceled      bool
-	frontierLB    int // minimum lower bound over budget-cut nodes; -1 when none recorded
+	shared *bbShared
+	best   *bbBest
 }
 
 // newBoundedSearch builds the search state for g, precomputing the
 // node index, the topological ranks, and the transitive prerequisite
 // supports; closures run on the graph's compiled paths (FF-05).
 func (g *Graph) newBoundedSearch(ctx context.Context, budget SearchBudget) *bbSearch {
-	s := &bbSearch{
-		g:             g,
-		ids:           append([]string{}, g.Nodes...),
-		idx:           make(map[string]int, len(g.Nodes)),
-		topoRank:      g.topoRankFromPaths(),
-		order:         budget.Order,
-		usePacking:    budget.PackingBound,
-		useGreedySeed: budget.GreedySeed,
-		ctx:           ctx,
-		budget:        budget,
-		start:         time.Now(),
-		memo:          map[string]int{},
-		closureMemo:   map[string]bitSet{},
-		frontierLB:    -1,
-	}
-	for i, n := range g.Nodes {
-		s.idx[n] = i
-	}
-	s.hasPaths = make([]bool, len(g.Nodes))
-	for i, n := range g.Nodes {
-		s.hasPaths[i] = len(g.Paths[n]) > 0
-	}
-	s.support = g.supportSets(s.idx)
-	return s
+	return g.newBoundedSearchOpts(ctx, budget, defaultSearchOpts())
+}
+
+// newBoundedSearchOpts is newBoundedSearch with the FF-07 part 2
+// techniques selected explicitly.
+func (g *Graph) newBoundedSearchOpts(ctx context.Context, budget SearchBudget, opts searchOpts) *bbSearch {
+	return &bbSearch{shared: newBBShared(g, ctx, budget, opts)}
 }
 
 // supportSets returns, per node index, the transitive prerequisite
@@ -1420,9 +1408,9 @@ func (g *Graph) supportSets(idx map[string]int) []bitSet {
 
 // bitsOf converts an id list to its index bitset.
 func (s *bbSearch) bitsOf(ids []string) bitSet {
-	bs := newBitSet(len(s.ids))
+	bs := newBitSet(len(s.shared.ids))
 	for _, id := range ids {
-		if i, ok := s.idx[id]; ok {
+		if i, ok := s.shared.idx[id]; ok {
 			bs.set(i)
 		}
 	}
@@ -1437,13 +1425,13 @@ func (s *bbSearch) bitsOf(ids []string) bitSet {
 // and path.
 func (s *bbSearch) closureBits(known bitSet) bitSet {
 	key := known.key()
-	if c, ok := s.closureMemo[key]; ok {
-		s.closureHits++
+	if c, ok := s.shared.closureMemo[key]; ok {
+		s.shared.closureHits++
 		return c
 	}
-	s.closureRuns++
-	out := s.g.compiledForm().closureBits(known)
-	s.closureMemo[key] = out
+	s.shared.closureRuns++
+	out := s.shared.g.compiledForm().closureBits(known)
+	s.shared.closureMemo[key] = out
 	return out
 }
 
@@ -1462,8 +1450,14 @@ func (s *bbSearch) closureBits(known bitSet) bitSet {
 // expanding, and a node visited after the budget is spent records
 // its bound and returns without expanding, so the global lower
 // bound stays valid while the remaining work stays small.
+//
+// A node whose subtree runs to completion is closed: its state is
+// recorded for dominance pruning, so a later state dominated by
+// it is pruned. Nodes cut short by the incumbent bound, the memo,
+// the budget, or cancellation prove nothing about their subtrees
+// and are never recorded.
 func (s *bbSearch) branch(need, mem, prior bitSet) {
-	if s.canceled {
+	if s.shared.canceled {
 		return
 	}
 	known := s.closureBits(unionBitSets(prior, mem))
@@ -1479,52 +1473,78 @@ func (s *bbSearch) branch(need, mem, prior bitSet) {
 		return
 	}
 	if mem.count() >= s.best.size {
-		s.pruned++
+		s.shared.pruned++
 		return
 	}
 	// Same residual need and known set reached with no more
 	// memorizations cannot lead to a better solution.
-	key := resid.key() + "|" + known.key()
-	if prev, ok := s.memo[key]; ok && prev <= mem.count() {
-		s.pruned++
+	if prev, ok := s.shared.memoLookup(resid, known); ok && prev <= mem.count() {
+		s.shared.pruned++
 		return
 	}
-	s.memo[key] = mem.count()
-	if s.exhausted {
+	s.shared.memoStore(resid, known, mem.count())
+	// A state dominated by a fully explored state cannot lead to
+	// a better solution than that state already reached.
+	if s.shared.dominated(resid, known, mem.count()) {
+		s.shared.pruned++
+		s.shared.domPruned++
+		return
+	}
+	if s.shared.exhausted {
 		s.recordFrontier(mem, resid)
 		return
 	}
-	if s.budget.MaxNodes > 0 && s.nodes >= s.budget.MaxNodes {
-		s.exhausted = true
+	if s.shared.budget.MaxNodes > 0 && s.shared.nodes >= s.shared.budget.MaxNodes {
+		s.shared.exhausted = true
 		s.recordFrontier(mem, resid)
 		return
 	}
-	if s.budget.MaxDuration > 0 && time.Since(s.start) >= s.budget.MaxDuration {
-		s.exhausted = true
+	if s.shared.budget.MaxDuration > 0 && time.Since(s.shared.start) >= s.shared.budget.MaxDuration {
+		s.shared.exhausted = true
 		s.recordFrontier(mem, resid)
 		return
 	}
-	if err := s.ctx.Err(); err != nil {
-		s.canceled = true
+	if err := s.shared.ctx.Err(); err != nil {
+		s.shared.canceled = true
 		return
 	}
-	s.nodes++
+	// Independent residual components are solved separately and
+	// combined; when every component solves exactly, this node
+	// is done. Otherwise ordinary branching runs instead.
+	if s.shared.opts.decompose {
+		if combined, ok := s.tryDecompose(need, mem, prior, resid, known); ok {
+			if len(combined) < s.best.size {
+				s.best.size = len(combined)
+				s.best.set = combined
+			}
+			s.shared.closeState(resid, known, mem.count())
+			return
+		}
+		if s.shared.canceled {
+			return
+		}
+		if s.shared.exhausted {
+			s.recordFrontier(mem, resid)
+			return
+		}
+	}
+	s.shared.nodes++
 	// The packing lower bound is admissible: mem plus the bound is
 	// a lower bound on any completion of this subtree, so when it
 	// reaches the incumbent size no completion can improve on the
 	// incumbent and the node is pruned. The node still counts as
 	// expanded, so the counters keep their pinned meaning.
-	if s.usePacking && mem.count()+s.packingLowerBound(resid, known) >= s.best.size {
-		s.pruned++
+	if s.shared.usePacking && mem.count()+s.packingLowerBound(resid, known) >= s.best.size {
+		s.shared.pruned++
 		return
 	}
 	r := s.pickResidual(resid)
 	// Derive r through each of its paths: every path member must be known.
-	for _, path := range s.g.Paths[s.ids[r]] {
+	for _, path := range s.shared.g.Paths[s.shared.ids[r]] {
 		need2 := need.clone()
 		grew := false
 		for _, p := range path {
-			pi := s.idx[p]
+			pi := s.shared.idx[p]
 			if !need2.has(pi) {
 				need2.set(pi)
 				grew = true
@@ -1532,7 +1552,7 @@ func (s *bbSearch) branch(need, mem, prior bitSet) {
 		}
 		if grew {
 			s.branch(need2, mem, prior)
-			if s.canceled {
+			if s.shared.canceled {
 				return
 			}
 		}
@@ -1541,13 +1561,17 @@ func (s *bbSearch) branch(need, mem, prior bitSet) {
 	mem2 := mem.clone()
 	mem2.set(r)
 	s.branch(need, mem2, prior)
+	if s.shared.canceled || s.shared.exhausted {
+		return
+	}
+	s.shared.closeState(resid, known, mem.count())
 }
 
 // pickResidual returns the index of the residual node to branch on
 // next, under the search's ordering heuristic. The topological
 // order is the long-standing behavior.
 func (s *bbSearch) pickResidual(resid bitSet) int {
-	switch s.order {
+	switch s.shared.order {
 	case OrderSharedGain:
 		return s.pickSharedGain(resid)
 	case OrderScarcity:
@@ -1562,12 +1586,12 @@ func (s *bbSearch) pickResidual(resid bitSet) int {
 // queue order for the search.
 func (s *bbSearch) pickTopological(resid bitSet) int {
 	best := -1
-	for i := range s.ids {
+	for i := range s.shared.ids {
 		if !resid.has(i) {
 			continue
 		}
-		if best < 0 || s.topoRank[s.ids[i]] < s.topoRank[s.ids[best]] ||
-			(s.topoRank[s.ids[i]] == s.topoRank[s.ids[best]] && s.ids[i] < s.ids[best]) {
+		if best < 0 || s.shared.topoRank[s.shared.ids[i]] < s.shared.topoRank[s.shared.ids[best]] ||
+			(s.shared.topoRank[s.shared.ids[i]] == s.shared.topoRank[s.shared.ids[best]] && s.shared.ids[i] < s.shared.ids[best]) {
 			best = i
 		}
 	}
@@ -1581,22 +1605,22 @@ func (s *bbSearch) pickTopological(resid bitSet) int {
 func (s *bbSearch) pickSharedGain(resid bitSet) int {
 	best := -1
 	bestGain := -1
-	for i := range s.ids {
+	for i := range s.shared.ids {
 		if !resid.has(i) {
 			continue
 		}
 		gain := 0
-		for j := range s.ids {
+		for j := range s.shared.ids {
 			if j == i || !resid.has(j) {
 				continue
 			}
-			if s.support[j].has(i) {
+			if s.shared.support[j].has(i) {
 				gain++
 			}
 		}
 		if best < 0 || gain > bestGain ||
-			(gain == bestGain && (s.topoRank[s.ids[i]] < s.topoRank[s.ids[best]] ||
-				(s.topoRank[s.ids[i]] == s.topoRank[s.ids[best]] && s.ids[i] < s.ids[best]))) {
+			(gain == bestGain && (s.shared.topoRank[s.shared.ids[i]] < s.shared.topoRank[s.shared.ids[best]] ||
+				(s.shared.topoRank[s.shared.ids[i]] == s.shared.topoRank[s.shared.ids[best]] && s.shared.ids[i] < s.shared.ids[best]))) {
 			best, bestGain = i, gain
 		}
 	}
@@ -1609,14 +1633,14 @@ func (s *bbSearch) pickSharedGain(resid bitSet) int {
 // Ties go to the topologically earlier node, then by id.
 func (s *bbSearch) pickScarcity(resid bitSet) int {
 	best := -1
-	for i := range s.ids {
+	for i := range s.shared.ids {
 		if !resid.has(i) {
 			continue
 		}
-		if best < 0 || len(s.g.Paths[s.ids[i]]) < len(s.g.Paths[s.ids[best]]) ||
-			(len(s.g.Paths[s.ids[i]]) == len(s.g.Paths[s.ids[best]]) &&
-				(s.topoRank[s.ids[i]] < s.topoRank[s.ids[best]] ||
-					(s.topoRank[s.ids[i]] == s.topoRank[s.ids[best]] && s.ids[i] < s.ids[best]))) {
+		if best < 0 || len(s.shared.g.Paths[s.shared.ids[i]]) < len(s.shared.g.Paths[s.shared.ids[best]]) ||
+			(len(s.shared.g.Paths[s.shared.ids[i]]) == len(s.shared.g.Paths[s.shared.ids[best]]) &&
+				(s.shared.topoRank[s.shared.ids[i]] < s.shared.topoRank[s.shared.ids[best]] ||
+					(s.shared.topoRank[s.shared.ids[i]] == s.shared.topoRank[s.shared.ids[best]] && s.shared.ids[i] < s.shared.ids[best]))) {
 			best = i
 		}
 	}
@@ -1645,16 +1669,16 @@ func (s *bbSearch) packingLowerBound(resid, known bitSet) int {
 		id   string
 	}
 	cands := []candidate{}
-	for i := range s.ids {
+	for i := range s.shared.ids {
 		if !resid.has(i) {
 			continue
 		}
-		mask := s.support[i].clone()
+		mask := s.shared.support[i].clone()
 		for w := range known {
 			mask[w] &^= known[w]
 		}
 		if size := mask.count(); size > 0 {
-			cands = append(cands, candidate{mask: mask, size: size, rank: s.topoRank[s.ids[i]], id: s.ids[i]})
+			cands = append(cands, candidate{mask: mask, size: size, rank: s.shared.topoRank[s.shared.ids[i]], id: s.shared.ids[i]})
 		}
 	}
 	sort.Slice(cands, func(a, b int) bool {
@@ -1666,7 +1690,7 @@ func (s *bbSearch) packingLowerBound(resid, known bitSet) int {
 		}
 		return cands[a].id < cands[b].id
 	})
-	used := newBitSet(len(s.ids))
+	used := newBitSet(len(s.shared.ids))
 	packed := 0
 	for _, c := range cands {
 		disjoint := true
@@ -1693,13 +1717,13 @@ func (s *bbSearch) packingLowerBound(resid, known bitSet) int {
 // subtrees, clamped to the incumbent upper bound.
 func (s *bbSearch) recordFrontier(mem, resid bitSet) {
 	lb := mem.count()
-	for i := range s.ids {
-		if resid.has(i) && !s.hasPaths[i] {
+	for i := range s.shared.ids {
+		if resid.has(i) && !s.shared.hasPaths[i] {
 			lb++
 		}
 	}
-	if s.frontierLB < 0 || lb < s.frontierLB {
-		s.frontierLB = lb
+	if s.shared.frontierLB < 0 || lb < s.shared.frontierLB {
+		s.shared.frontierLB = lb
 	}
 }
 
@@ -1707,21 +1731,21 @@ func (s *bbSearch) recordFrontier(mem, resid bitSet) {
 // bound, clamped to the incumbent upper bound, or 0 when no node
 // was ever cut.
 func (s *bbSearch) lowerBound() int {
-	if s.frontierLB < 0 {
+	if s.shared.frontierLB < 0 {
 		return 0
 	}
-	if s.frontierLB > s.best.size {
+	if s.shared.frontierLB > s.best.size {
 		return s.best.size
 	}
-	return s.frontierLB
+	return s.shared.frontierLB
 }
 
 // idsOf returns the sorted ids in a bitset.
 func (s *bbSearch) idsOf(bs bitSet) []string {
 	out := []string{}
-	for i := range s.ids {
+	for i := range s.shared.ids {
 		if bs.has(i) {
-			out = append(out, s.ids[i])
+			out = append(out, s.shared.ids[i])
 		}
 	}
 	sort.Strings(out)

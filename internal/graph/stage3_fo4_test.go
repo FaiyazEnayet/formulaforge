@@ -205,20 +205,20 @@ func TestStage3Formulaforge4(t *testing.T) {
 			got := s.closureBits(bits)
 			want := g.Closure(toSet(ks))
 			for _, n := range g.Nodes {
-				if got.has(s.idx[n]) != want[n] {
-					t.Errorf("closureBits(%v)[%s] = %v, Closure = %v", ks, n, got.has(s.idx[n]), want[n])
+				if got.has(s.shared.idx[n]) != want[n] {
+					t.Errorf("closureBits(%v)[%s] = %v, Closure = %v", ks, n, got.has(s.shared.idx[n]), want[n])
 				}
 			}
 		}
-		runsBefore, hitsBefore := s.closureRuns, s.closureHits
+		runsBefore, hitsBefore := s.shared.closureRuns, s.shared.closureHits
 		again := s.closureBits(s.bitsOf([]string{"c"}))
-		if !again.has(s.idx["t1"]) || !again.has(s.idx["t2"]) {
+		if !again.has(s.shared.idx["t1"]) || !again.has(s.shared.idx["t2"]) {
 			t.Error("repeated closureBits({c}) no longer derives t1 and t2")
 		}
-		if s.closureHits <= hitsBefore {
+		if s.shared.closureHits <= hitsBefore {
 			t.Error("repeated closureBits call did not hit the memo")
 		}
-		if s.closureRuns != runsBefore {
+		if s.shared.closureRuns != runsBefore {
 			t.Error("repeated closureBits call recomputed instead of hitting the memo")
 		}
 	})
