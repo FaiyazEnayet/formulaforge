@@ -165,6 +165,12 @@ func Build(sheetName, out string) error {
 	if err != nil {
 		return err
 	}
+	// One palette-index cache for the whole Build: the palette is the
+	// same for every frame, and the art uses a small set of colors, so
+	// caching the nearest-color lookup turns the per-pixel 256-entry
+	// palette search into a map hit. Without it a Build spends minutes
+	// in ditherCopy (far worse under -race) and the suite times out.
+	indexCache := make(map[uint32]uint8)
 	for f := 0; f < total; f++ {
 		dc := gg.NewContext(W, H)
 		dc.SetColor(bgColor)
@@ -235,7 +241,7 @@ func Build(sheetName, out string) error {
 		// quantize to palette
 		img := dc.Image()
 		paletted := image.NewPaletted(img.Bounds(), paletteFor())
-		ditherCopy(paletted, img)
+		ditherCopy(paletted, img, indexCache)
 		frames = append(frames, paletted)
 		delays = append(delays, 100/fps)
 	}
@@ -269,12 +275,24 @@ func paletteFor() color.Palette {
 }
 
 // ditherCopy does a nearest-color copy (no dithering; our art is flat).
-func ditherCopy(dst *image.Paletted, src image.Image) {
+// cache maps each source color to its palette index, so the 256-entry
+// nearest-color search runs once per distinct color instead of once per
+// pixel. The key is the full 8-bit RGBA value, so two different colors
+// can never share an entry and the cached index always equals what
+// pal.Index would return for that exact color.
+func ditherCopy(dst *image.Paletted, src image.Image, cache map[uint32]uint8) {
 	b := src.Bounds()
 	pal := dst.Palette
 	for y := b.Min.Y; y < b.Max.Y; y++ {
 		for x := b.Min.X; x < b.Max.X; x++ {
-			dst.SetColorIndex(x, y, uint8(pal.Index(src.At(x, y))))
+			c := color.RGBAModel.Convert(src.At(x, y)).(color.RGBA)
+			key := uint32(c.R)<<24 | uint32(c.G)<<16 | uint32(c.B)<<8 | uint32(c.A)
+			idx, ok := cache[key]
+			if !ok {
+				idx = uint8(pal.Index(c))
+				cache[key] = idx
+			}
+			dst.SetColorIndex(x, y, idx)
 		}
 	}
 }
