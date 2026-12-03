@@ -23,9 +23,8 @@ import (
 	"github.com/FaiyazEnayet/formulaforge/internal/practice"
 	"github.com/FaiyazEnayet/formulaforge/internal/render"
 	"github.com/FaiyazEnayet/formulaforge/internal/search"
+	"github.com/FaiyazEnayet/formulaforge/internal/version"
 )
-
-var version = "1.3.0"
 
 func mustSheet(name string) *models.Sheet {
 	s, err := models.LoadSheetByName(name)
@@ -45,11 +44,11 @@ func mustGraph(s *models.Sheet) *graph.Graph {
 	return g
 }
 
-func main() {
+func newRootCmd() *cobra.Command {
 	root := &cobra.Command{
 		Use:     "formulaforge",
 		Short:   "Formula sheet studio for STEM students",
-		Version: version,
+		Version: version.Version,
 	}
 
 	root.AddCommand(&cobra.Command{
@@ -486,7 +485,11 @@ func main() {
 	gifCmd.Flags().StringP("output", "o", "", "output file")
 	root.AddCommand(gifCmd)
 
-	if err := root.Execute(); err != nil {
+	return root
+}
+
+func main() {
+	if err := newRootCmd().Execute(); err != nil {
 		os.Exit(1)
 	}
 }

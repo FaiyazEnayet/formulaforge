@@ -91,3 +91,43 @@ func TestExportTSVAllSheets(t *testing.T) {
 		}
 	}
 }
+
+// TestExportTSVContract pins the importer contract: the export is a
+// plain tab-separated file for Anki's File > Import, with a
+// Front/Back/Topic header and exactly three fields per row. It is
+// never an .apkg package, so nothing may describe it as one.
+func TestExportTSVContract(t *testing.T) {
+	s, err := models.LoadSheetByName("psy103")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "deck.tsv")
+	if _, err := ExportTSV(s, out); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "\x00") {
+		t.Error("TSV contains NUL bytes")
+	}
+	fh, err := os.Open(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fh.Close()
+	r := csv.NewReader(fh)
+	r.Comma = '\t'
+	r.FieldsPerRecord = 3
+	recs, err := r.ReadAll()
+	if err != nil {
+		t.Fatalf("TSV does not parse as tab-separated with 3 fields per row: %v", err)
+	}
+	if recs[0][0] != "Front" || recs[0][1] != "Back" || recs[0][2] != "Topic" {
+		t.Errorf("bad header: %v", recs[0])
+	}
+	if !strings.HasSuffix(out, ".tsv") {
+		t.Errorf("export filename %q does not end in .tsv", out)
+	}
+}

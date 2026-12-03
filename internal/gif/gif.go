@@ -18,6 +18,10 @@ import (
 	"os"
 
 	"github.com/fogleman/gg"
+	"github.com/golang/freetype/truetype"
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/gofont/gobold"
+	"golang.org/x/image/font/gofont/goregular"
 
 	"github.com/FaiyazEnayet/formulaforge/internal/graph"
 	"github.com/FaiyazEnayet/formulaforge/internal/models"
@@ -45,21 +49,44 @@ var (
 	outlineLite = color.RGBA{0xff, 0xff, 0xff, 0xff}
 )
 
-var fontPaths = []string{
-	"/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-	"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-	"/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
-	"/usr/share/fonts/TTF/DejaVuSans.ttf",
+// The GIF never depends on fonts installed on the host machine: the
+// text is drawn with the Go fonts embedded in the binary (BSD
+// licensed, freely distributable), so the same sheet renders the
+// same pixels everywhere. If the embedded fonts ever fail to parse,
+// Build fails loudly instead of silently producing a GIF with no text.
+type fontSet struct {
+	regular *truetype.Font
+	bold    *truetype.Font
+	faces   map[string]font.Face
 }
 
-func loadFont(dc *gg.Context, size float64) {
-	for _, p := range fontPaths {
-		if _, err := os.Stat(p); err == nil {
-			_ = dc.LoadFontFace(p, size)
-			return
-		}
+func loadEmbeddedFonts() (*fontSet, error) {
+	regular, err := truetype.Parse(goregular.TTF)
+	if err != nil {
+		return nil, fmt.Errorf("embedded regular font is unreadable: %w", err)
 	}
-	// last resort: gg ships no default TTF; skip text rather than crash
+	bold, err := truetype.Parse(gobold.TTF)
+	if err != nil {
+		return nil, fmt.Errorf("embedded bold font is unreadable: %w", err)
+	}
+	return &fontSet{regular: regular, bold: bold, faces: map[string]font.Face{}}, nil
+}
+
+// set picks the cached face for a size and weight, or builds it once
+// from the parsed font. Faces are cached per Build so the font is
+// parsed once no matter how many frames are drawn.
+func (fs *fontSet) set(dc *gg.Context, size float64, bold bool) {
+	key := fmt.Sprintf("%v/%v", size, bold)
+	face, ok := fs.faces[key]
+	if !ok {
+		f := fs.regular
+		if bold {
+			f = fs.bold
+		}
+		face = truetype.NewFace(f, &truetype.Options{Size: size, DPI: 72})
+		fs.faces[key] = face
+	}
+	dc.SetFontFace(face)
 }
 
 // Build renders the demo GIF for the given sheet and writes it to out.
@@ -134,17 +161,20 @@ func Build(sheetName, out string) error {
 
 	var frames []*image.Paletted
 	var delays []int
+	fonts, err := loadEmbeddedFonts()
+	if err != nil {
+		return err
+	}
 	for f := 0; f < total; f++ {
 		dc := gg.NewContext(W, H)
-		loadFont(dc, 30)
 		dc.SetColor(bgColor)
 		dc.Clear()
 
 		if f < titleN {
 			dc.SetColor(nodeColor)
-			loadFont(dc, 30)
+			fonts.set(dc, 30, true)
 			dc.DrawStringAnchored("formulaforge", W/2, H/2-20, 0.5, 0.5)
-			loadFont(dc, fontSize)
+			fonts.set(dc, fontSize, false)
 			dc.SetColor(subColor)
 			dc.DrawStringAnchored(fmt.Sprintf("%s — every formula, mapped by what it builds on", sheet.Course), W/2, H/2+25, 0.5, 0.5)
 		} else {
@@ -183,7 +213,7 @@ func Build(sheetName, out string) error {
 				dc.DrawCircle(x, y, r)
 				dc.Stroke()
 			}
-			loadFont(dc, fontSize)
+			fonts.set(dc, fontSize, false)
 			if !finale {
 				w := 0
 				for i := 0; i < len(waves); i++ {
@@ -196,9 +226,9 @@ func Build(sheetName, out string) error {
 			} else {
 				dc.SetColor(goldColor)
 				dc.DrawStringAnchored(fmt.Sprintf("memorize %d, derive the other %d", len(minSet), len(order)-len(minSet)), W/2, 28, 0.5, 0.5)
-				loadFont(dc, 10)
+				fonts.set(dc, 10, false)
 				dc.SetColor(subColor)
-				dc.DrawStringAnchored("minimum-memorize set (greedy set cover)", W/2, 50, 0.5, 0.5)
+				dc.DrawStringAnchored("minimum-memorize set (exact smallest set)", W/2, 50, 0.5, 0.5)
 			}
 		}
 

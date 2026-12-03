@@ -191,9 +191,12 @@ func HTML(sheet *models.Sheet) (string, error) {
 	return b.String(), nil
 }
 
-// texEscape escapes the few characters that are special outside math mode.
+// texEscape escapes the characters that are special outside math mode.
+// A raw backslash becomes \textbackslash{} so a stray backslash in a
+// name or description can never start an unintended control sequence.
 func texEscape(s string) string {
 	r := strings.NewReplacer(
+		`\`, `\textbackslash{}`,
 		`&`, `\&`, `%`, `\%`, `$`, `\$`, `#`, `\#`, `_`, `\_`,
 		`{`, `\{`, `}`, `\}`, `~`, `\textasciitilde{}`, `^`, `\textasciicircum{}`,
 	)

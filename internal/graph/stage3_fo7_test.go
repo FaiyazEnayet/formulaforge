@@ -533,20 +533,24 @@ func TestStage3Formulaforge7(t *testing.T) {
 			t.Fatalf("read go.mod: %v", err)
 		}
 		mod := string(data)
-		if !strings.Contains(mod, "go 1.24.2") {
-			t.Errorf("go.mod does not pin the go 1.24.2 toolchain directive")
+		// FF-12 raised the minimum to go 1.24.6: it clears the two
+		// standard library vulnerabilities govulncheck reported as
+		// affecting this code (GO-2025-3956, GO-2025-3750). The
+		// pinned dependency versions are unchanged.
+		if !strings.Contains(mod, "go 1.24.6") {
+			t.Errorf("go.mod does not pin the go 1.24.6 toolchain directive")
 		}
 		direct := []string{
 			"github.com/fogleman/gg v1.3.0",
+			"github.com/golang/freetype v0.0.0-20170609003504-e2365dfdc4a0",
+			"golang.org/x/image v0.0.0-20190910094157-69e4b8554b2a",
 			"github.com/jung-kurt/gofpdf v1.16.2",
 			"github.com/spf13/cobra v1.10.2",
 			"gopkg.in/yaml.v3 v3.0.1",
 		}
 		indirect := []string{
-			"github.com/golang/freetype v0.0.0-20170609003504-e2365dfdc4a0 // indirect",
 			"github.com/inconshreveable/mousetrap v1.1.0 // indirect",
 			"github.com/spf13/pflag v1.0.9 // indirect",
-			"golang.org/x/image v0.0.0-20190910094157-69e4b8554b2a // indirect",
 		}
 		for _, pin := range direct {
 			if !strings.Contains(mod, pin) {

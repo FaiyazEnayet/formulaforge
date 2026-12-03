@@ -153,4 +153,42 @@ func TestTexEscape(t *testing.T) {
 	if got := texEscape("100% & #1"); got != `100\% \& \#1` {
 		t.Errorf("got %q", got)
 	}
+	if got := texEscape(`a\b_c^d~e`); got != `a\textbackslash{}b\_c\textasciicircum{}d\textasciitilde{}e` {
+		t.Errorf("got %q", got)
+	}
+}
+
+// FuzzTexEscape checks the one property the typeset test relies on:
+// after escaping, no special character survives bare. A bare %, &,
+// $, #, _, {, }, ~, ^ or backslash outside math mode is a compile
+// error (or worse, a silent comment), so the escaper must leave none
+// behind. The three multi-character escapes are stripped first since
+// their braces are part of the escape itself.
+func FuzzTexEscape(f *testing.F) {
+	f.Add("100% & #1")
+	f.Add("plain text, nothing special")
+	f.Add(`a\b_c^d~e{f}g$h`)
+	f.Add("")
+	f.Add("%%%%&&&&####____")
+	f.Fuzz(func(t *testing.T, s string) {
+		out := texEscape(s)
+		for _, seq := range []string{`\textbackslash{}`, `\textasciitilde{}`, `\textasciicircum{}`} {
+			out = strings.ReplaceAll(out, seq, "")
+		}
+		for i := 0; i < len(out); i++ {
+			c := out[i]
+			if c == '\\' {
+				// every remaining backslash must open a one-character
+				// escape; a trailing or stray backslash is a broken
+				// control sequence waiting to happen.
+				if i+1 >= len(out) || !strings.ContainsRune("%&$#_{}", rune(out[i+1])) {
+					t.Errorf("texEscape(%q) leaves a stray backslash at %d: %q", s, i, out)
+				}
+				continue
+			}
+			if strings.ContainsRune("%&$#_{}~^", rune(c)) && (i == 0 || out[i-1] != '\\') {
+				t.Errorf("texEscape(%q) leaves bare %q at %d: %q", s, string(c), i, out)
+			}
+		}
+	})
 }
