@@ -6,11 +6,32 @@ on:
     branches: [main]
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
+      - name: Install TeX
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends texlive-latex-base texlive-latex-recommended texlive-fonts-recommended
+      - name: Vet
+        run: go vet ./...
       - name: Run tests
-        run: go test ./...
+        run: go test -race ./...
+      - name: Fuzz texEscape
+        run: go test -run=FuzzTexEscape -fuzz=FuzzTexEscape -fuzztime=30s ./internal/render/
+      - name: Vulnerability scan
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+          govulncheck ./...
+      - name: Rebuild artifacts and compare hashes
+        run: |
+          go build -o /tmp/ff-a ./cmd/formulaforge
+          /tmp/ff-a --version
+          /tmp/ff-a demogif -o /tmp/demo-a.gif
+          /tmp/ff-a demogif -o /tmp/demo-b.gif
+          cmp /tmp/demo-a.gif /tmp/demo-b.gif
+          /tmp/ff-a export phy131 --format tex -o /tmp/phy131-a.tex
+          /tmp/ff-a export phy131 --format tex -o /tmp/phy131-b.tex
+          cmp /tmp/phy131-a.tex /tmp/phy131-b.tex
+          sha256sum /tmp/demo-a.gif /tmp/phy131-a.tex
