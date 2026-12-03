@@ -77,6 +77,34 @@
   `NodesPrunedDominance` and `ComponentsSolved`. Regression test
   `TestStage3Formulaforge07Part2` added, plus
   `BenchmarkStage3Formulaforge07Part2Solver`.
+- Reproducible CLI, exports, dependency and release integrity
+  (FF-12). The recorded release now has one source of truth
+  (`internal/version`, version 1.3.0, no bump): the CLI reads it,
+  and a test fails if it ever disagrees with the newest release
+  heading in this changelog. A smoke test builds the real binary
+  and exercises `--version`, sheet listing, the Anki TSV export
+  under its default name, and the failure modes that must exit
+  nonzero. The LaTeX export is now compiled by a real TeX engine
+  in tests (`TestLatexTypesets`, with a negative control proving
+  a stripped escape fails the build), and the escaper also
+  handles raw backslashes, with Go-native fuzz seeds covering it.
+  The demo GIF no longer depends on host fonts: it draws with
+  the Go fonts embedded in the binary, fails loudly if they ever
+  fail to parse, and rebuilds byte-identical (covered by a
+  determinism test); its closing caption now says the
+  memorize set is the exact smallest set. The Anki export
+  contract is pinned in tests as plain tab-separated
+  Front/Back/Topic rows for File > Import. The Go toolchain is
+  1.24.6, which clears the two standard library vulnerabilities
+  govulncheck previously reported as affecting this code, and CI
+  now runs vet, race tests, a govulncheck scan, the TeX typeset
+  test on a pinned runner, and a rebuild-and-compare step for
+  the main artifacts. The FO7 dependency pins move with it in
+  the same change, as the contract requires: freetype and
+  x/image are direct dependencies now (the embedded GIF fonts),
+  and the contract doc records the new pins. The PDF export stays intentionally
+  non-reproducible byte for byte (it stamps the build time);
+  see docs/reproducibility.md.
 ### Changed
 - Compiled closure computation (FF-05). Derivation paths are now
   compiled once into reverse incidence lists

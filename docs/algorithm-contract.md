@@ -451,17 +451,19 @@ not promised by this contract.
 
 ## Dependency pins
 
-The module targets `go 1.24.2`. Dependencies are pinned to exact
+The module targets `go 1.24.6`. Dependencies are pinned to exact
 versions in `go.mod`, with hashes in `go.sum`; `go mod tidy` is
 clean and `go mod verify` passes. Direct dependencies:
 `github.com/fogleman/gg v1.3.0` (GIF rendering),
+`github.com/golang/freetype v0.0.0-20170609003504-e2365dfdc4a0`
+(GIF font parsing),
+`golang.org/x/image v0.0.0-20190910094157-69e4b8554b2a`
+(embedded GIF fonts),
 `github.com/jung-kurt/gofpdf v1.16.2` (PDF export),
 `github.com/spf13/cobra v1.10.2` (CLI), and
 `gopkg.in/yaml.v3 v3.0.1` (sheet parsing). Indirect pins:
-`github.com/golang/freetype v0.0.0-20170609003504-e2365dfdc4a0`,
-`github.com/inconshreveable/mousetrap v1.1.0`,
-`github.com/spf13/pflag v1.0.9`, and
-`golang.org/x/image v0.0.0-20190910094157-69e4b8554b2a`. The FO7
+`github.com/inconshreveable/mousetrap v1.1.0` and
+`github.com/spf13/pflag v1.0.9`. The FO7
 fixtures fail if a pinned version changes or a direct dependency is
 marked indirect again, so a dependency bump must update this
 contract in the same change.
