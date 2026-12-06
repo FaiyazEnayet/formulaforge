@@ -16,9 +16,39 @@ func loadGraph(t *testing.T, name string) *graph.Graph {
 	return graph.New(s)
 }
 
+// mustGenDerive, mustGenOrder, and mustGenState unwrap the question
+// generators for tests: a negative size in a test is a test bug, so
+// an error fails the test instead of being silently ignored.
+func mustGenDerive(t *testing.T, g *graph.Graph, n int, seed int64) []Question {
+	t.Helper()
+	qs, err := GenDeriveQuestions(g, n, seed)
+	if err != nil {
+		t.Fatalf("GenDeriveQuestions(%d, %d): %v", n, seed, err)
+	}
+	return qs
+}
+
+func mustGenOrder(t *testing.T, g *graph.Graph, n int, seed int64) []Question {
+	t.Helper()
+	qs, err := GenOrderQuestions(g, n, seed)
+	if err != nil {
+		t.Fatalf("GenOrderQuestions(%d, %d): %v", n, seed, err)
+	}
+	return qs
+}
+
+func mustGenState(t *testing.T, g *graph.Graph, n int, seed int64) []Question {
+	t.Helper()
+	qs, err := GenStateQuestions(g, n, seed)
+	if err != nil {
+		t.Fatalf("GenStateQuestions(%d, %d): %v", n, seed, err)
+	}
+	return qs
+}
+
 func TestGenDeriveCounts(t *testing.T) {
 	g := loadGraph(t, "phy131")
-	qs := GenDeriveQuestions(g, 10, 7)
+	qs := mustGenDerive(t, g, 10, 7)
 	if len(qs) != 10 {
 		t.Fatalf("got %d questions", len(qs))
 	}
@@ -34,9 +64,9 @@ func TestGenDeriveCounts(t *testing.T) {
 
 func TestGenDeriveSeedDeterministic(t *testing.T) {
 	g := loadGraph(t, "phy131")
-	a := GenDeriveQuestions(g, 10, 7)
-	b := GenDeriveQuestions(g, 10, 7)
-	c := GenDeriveQuestions(g, 10, 99)
+	a := mustGenDerive(t, g, 10, 7)
+	b := mustGenDerive(t, g, 10, 7)
+	c := mustGenDerive(t, g, 10, 99)
 	for i := range a {
 		if a[i].Formula != b[i].Formula {
 			t.Fatal("same seed gave different questions")
@@ -55,7 +85,7 @@ func TestGenDeriveSeedDeterministic(t *testing.T) {
 
 func TestGenDeriveMoreThanAvailable(t *testing.T) {
 	g := loadGraph(t, "ams261")
-	qs := GenDeriveQuestions(g, 1000, 7)
+	qs := mustGenDerive(t, g, 1000, 7)
 	// every question needs a prereq; count eligible
 	eligible := 0
 	for _, f := range g.Sheet.Formulas {
@@ -70,7 +100,7 @@ func TestGenDeriveMoreThanAvailable(t *testing.T) {
 
 func TestGenOrderAnswerCorrect(t *testing.T) {
 	g := loadGraph(t, "cse213")
-	qs := GenOrderQuestions(g, 20, 7)
+	qs := mustGenOrder(t, g, 20, 7)
 	if len(qs) != 20 {
 		t.Fatalf("got %d", len(qs))
 	}
@@ -91,7 +121,7 @@ func TestGenOrderAnswerCorrect(t *testing.T) {
 
 func TestGenStateCounts(t *testing.T) {
 	g := loadGraph(t, "psy103")
-	qs := GenStateQuestions(g, 5, 7)
+	qs := mustGenState(t, g, 5, 7)
 	if len(qs) != 5 {
 		t.Fatalf("got %d", len(qs))
 	}
@@ -172,7 +202,7 @@ func TestCheckOrder(t *testing.T) {
 
 func TestRunSessionAllCorrect(t *testing.T) {
 	g := loadGraph(t, "ams261")
-	qs := GenDeriveQuestions(g, 5, 7)
+	qs := mustGenDerive(t, g, 5, 7)
 	answerOf := func(q Question) []string { return g.Prereqs[q.Formula] }
 	s := RunSession(g, qs, answerOf)
 	if s.Correct != 5 || s.Total != 5 {
@@ -182,7 +212,7 @@ func TestRunSessionAllCorrect(t *testing.T) {
 
 func TestRunSessionAllWrong(t *testing.T) {
 	g := loadGraph(t, "ams261")
-	qs := GenDeriveQuestions(g, 5, 7)
+	qs := mustGenDerive(t, g, 5, 7)
 	answerOf := func(q Question) []string { return []string{"nope"} }
 	s := RunSession(g, qs, answerOf)
 	if s.Correct != 0 {
@@ -192,8 +222,8 @@ func TestRunSessionAllWrong(t *testing.T) {
 
 func TestRunSessionMixedModes(t *testing.T) {
 	g := loadGraph(t, "phy131")
-	qs := append(GenDeriveQuestions(g, 2, 7), GenOrderQuestions(g, 2, 7)...)
-	qs = append(qs, GenStateQuestions(g, 2, 7)...)
+	qs := append(mustGenDerive(t, g, 2, 7), mustGenOrder(t, g, 2, 7)...)
+	qs = append(qs, mustGenState(t, g, 2, 7)...)
 	answerOf := func(q Question) []string {
 		switch q.Type {
 		case TypeDerive:
@@ -210,7 +240,7 @@ func TestRunSessionMixedModes(t *testing.T) {
 	}
 	// "n" counts as wrong for state
 	answerNo := func(q Question) []string { return []string{"n"} }
-	s2 := RunSession(g, GenStateQuestions(g, 3, 7), answerNo)
+	s2 := RunSession(g, mustGenState(t, g, 3, 7), answerNo)
 	if s2.Correct != 0 {
 		t.Error("'n' should not count as recalled")
 	}

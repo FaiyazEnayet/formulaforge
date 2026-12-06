@@ -10,6 +10,7 @@
 package practice
 
 import (
+	"fmt"
 	"math/rand"
 	"sort"
 	"strings"
@@ -26,15 +27,28 @@ const (
 
 // Question is one quiz prompt.
 type Question struct {
-	Type     string
-	Formula  string // derive + state: formula id
-	First    string // order: one side
-	Second   string // order: other side
-	Answer   string // order: the id that must be learned first
+	Type    string
+	Formula string // derive + state: formula id
+	First   string // order: one side
+	Second  string // order: other side
+	Answer  string // order: the id that must be learned first
+}
+
+// validateQuizSize rejects a negative quiz size with a validation
+// error instead of letting the slice below panic. Zero is valid and
+// asks no questions; a size above the pool is clamped to the pool.
+func validateQuizSize(n int) error {
+	if n < 0 {
+		return fmt.Errorf("quiz size must not be negative: %d", n)
+	}
+	return nil
 }
 
 // GenDeriveQuestions picks formulas that have at least one prerequisite.
-func GenDeriveQuestions(g *graph.Graph, n int, seed int64) []Question {
+func GenDeriveQuestions(g *graph.Graph, n int, seed int64) ([]Question, error) {
+	if err := validateQuizSize(n); err != nil {
+		return nil, err
+	}
 	rng := rand.New(rand.NewSource(seed))
 	var cands []string
 	for _, f := range g.Sheet.Formulas {
@@ -50,7 +64,7 @@ func GenDeriveQuestions(g *graph.Graph, n int, seed int64) []Question {
 	for _, id := range cands[:n] {
 		out = append(out, Question{Type: TypeDerive, Formula: id})
 	}
-	return out
+	return out, nil
 }
 
 // GenOrderQuestions picks pairs (a, b) where a must be learned
@@ -59,7 +73,10 @@ func GenDeriveQuestions(g *graph.Graph, n int, seed int64) []Question {
 // never asked as mandatory, since the other path derives b without
 // it. On a sheet with no alternative paths every structural
 // ancestor qualifies, so the pool is unchanged there.
-func GenOrderQuestions(g *graph.Graph, n int, seed int64) []Question {
+func GenOrderQuestions(g *graph.Graph, n int, seed int64) ([]Question, error) {
+	if err := validateQuizSize(n); err != nil {
+		return nil, err
+	}
 	rng := rand.New(rand.NewSource(seed))
 	type pair struct{ a, b string }
 	var pairs []pair
@@ -80,11 +97,14 @@ func GenOrderQuestions(g *graph.Graph, n int, seed int64) []Question {
 		}
 		out = append(out, Question{Type: TypeOrder, First: first, Second: second, Answer: p.a})
 	}
-	return out
+	return out, nil
 }
 
 // GenStateQuestions picks random formulas to recall.
-func GenStateQuestions(g *graph.Graph, n int, seed int64) []Question {
+func GenStateQuestions(g *graph.Graph, n int, seed int64) ([]Question, error) {
+	if err := validateQuizSize(n); err != nil {
+		return nil, err
+	}
 	rng := rand.New(rand.NewSource(seed))
 	ids := append([]string{}, g.Nodes...)
 	rng.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] })
@@ -95,7 +115,7 @@ func GenStateQuestions(g *graph.Graph, n int, seed int64) []Question {
 	for _, id := range ids[:n] {
 		out = append(out, Question{Type: TypeState, Formula: id})
 	}
-	return out
+	return out, nil
 }
 
 // DeriveResult scores a derive answer against the formula's

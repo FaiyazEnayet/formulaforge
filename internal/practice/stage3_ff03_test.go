@@ -124,7 +124,7 @@ func TestStage3Formulaforge03UnreviewedPathDoesNotCount(t *testing.T) {
 
 func TestStage3Formulaforge03OrderQuestionsOnlyAskMandatoryPairs(t *testing.T) {
 	g := loadFF03Graph(t)
-	qs := GenOrderQuestions(g, 10, 7)
+	qs := mustGenOrder(t, g, 10, 7)
 	// The only mandatory pair on this sheet is (a, e): a is the
 	// single member of e's only path. Alternative-only ancestors
 	// of c and d are never asked as mandatory.
@@ -153,7 +153,7 @@ func TestStage3Formulaforge03OrderPoolUnchangedOnShippedSheets(t *testing.T) {
 			t.Fatal(err)
 		}
 		g := graph.New(s)
-		qs := GenOrderQuestions(g, 100000, 7)
+		qs := mustGenOrder(t, g, 100000, 7)
 		pairs := 0
 		for _, a := range g.Nodes {
 			pairs += len(g.Descendants(a))
@@ -166,7 +166,7 @@ func TestStage3Formulaforge03OrderPoolUnchangedOnShippedSheets(t *testing.T) {
 
 func TestStage3Formulaforge03RunSessionAcceptsAlternativePath(t *testing.T) {
 	g := loadFF03Graph(t)
-	qs := GenDeriveQuestions(g, 10, 7)
+	qs := mustGenDerive(t, g, 10, 7)
 	if len(qs) == 0 {
 		t.Fatal("no derive questions generated")
 	}

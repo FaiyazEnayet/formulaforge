@@ -323,6 +323,13 @@ func newRootCmd() *cobra.Command {
 		Use:   "search <query>",
 		Short: "Full-text search across sheets",
 		Args:  cobra.ExactArgs(1),
+		PreRunE: func(cmd *cobra.Command, args []string) error {
+			top, _ := cmd.Flags().GetInt("top")
+			if top < 0 {
+				return fmt.Errorf("result limit must not be negative: %d", top)
+			}
+			return nil
+		},
 		Run: func(cmd *cobra.Command, args []string) {
 			sheets, err := models.LoadAll()
 			if err != nil {
@@ -355,6 +362,13 @@ func newRootCmd() *cobra.Command {
 		Use:   "practice <sheet>",
 		Short: "Quiz yourself on derivations",
 		Args:  cobra.ExactArgs(1),
+		PreRunE: func(cmd *cobra.Command, args []string) error {
+			n, _ := cmd.Flags().GetInt("n")
+			if n < 0 {
+				return fmt.Errorf("quiz size must not be negative: %d", n)
+			}
+			return nil
+		},
 		Run: func(cmd *cobra.Command, args []string) {
 			sheet := mustSheet(args[0])
 			g := mustGraph(sheet)
@@ -362,15 +376,19 @@ func newRootCmd() *cobra.Command {
 			n, _ := cmd.Flags().GetInt("n")
 			seed, _ := cmd.Flags().GetInt64("seed")
 			var questions []practice.Question
+			var err error
 			switch mode {
 			case "derive":
-				questions = practice.GenDeriveQuestions(g, n, seed)
+				questions, err = practice.GenDeriveQuestions(g, n, seed)
 			case "order":
-				questions = practice.GenOrderQuestions(g, n, seed)
+				questions, err = practice.GenOrderQuestions(g, n, seed)
 			case "state":
-				questions = practice.GenStateQuestions(g, n, seed)
+				questions, err = practice.GenStateQuestions(g, n, seed)
 			default:
 				fatal(fmt.Errorf("unknown mode: %s", mode))
+			}
+			if err != nil {
+				fatal(err)
 			}
 			if len(questions) == 0 {
 				fmt.Println("no questions available for this mode")
@@ -619,22 +637,22 @@ func parsePerturbationSpecs(spec string) ([]planner.Perturbation, error) {
 		fields := strings.Split(part, ":")
 		switch fields[0] {
 		case "remove-edge":
-			if len(fields) != 3 {
+			if len(fields) != 3 || fields[1] == "" || fields[2] == "" {
 				return nil, fmt.Errorf("bad perturbation %q, want remove-edge:FROM:TO", part)
 			}
 			out = append(out, planner.Perturbation{Kind: planner.PerturbRemoveEdge, From: fields[1], To: fields[2]})
 		case "add-prior":
-			if len(fields) != 2 {
+			if len(fields) != 2 || fields[1] == "" {
 				return nil, fmt.Errorf("bad perturbation %q, want add-prior:ID", part)
 			}
 			out = append(out, planner.Perturbation{Kind: planner.PerturbAddPrior, ID: fields[1]})
 		case "remove-prior":
-			if len(fields) != 2 {
+			if len(fields) != 2 || fields[1] == "" {
 				return nil, fmt.Errorf("bad perturbation %q, want remove-prior:ID", part)
 			}
 			out = append(out, planner.Perturbation{Kind: planner.PerturbRemovePrior, ID: fields[1]})
 		case "set-cost":
-			if len(fields) != 3 {
+			if len(fields) != 3 || fields[1] == "" {
 				return nil, fmt.Errorf("bad perturbation %q, want set-cost:ID:N", part)
 			}
 			n, err := strconv.Atoi(fields[2])

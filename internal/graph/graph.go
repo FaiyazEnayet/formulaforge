@@ -96,6 +96,12 @@ func New(sheet *models.Sheet) *Graph {
 // report uses the two builds to enumerate exactly what the typing
 // changed. Conceptual links are identical in both builds.
 func newGraph(sheet *models.Sheet, certifiedOnly bool) *Graph {
+	// A nil sheet builds as an empty graph instead of panicking on
+	// the nil dereference: every query on it then has a defined
+	// empty answer (no nodes, no edges, empty memorize set).
+	if sheet == nil {
+		sheet = &models.Sheet{}
+	}
 	g := &Graph{
 		Sheet:              sheet,
 		Prereqs:            map[string][]string{},
@@ -673,7 +679,17 @@ func (g *Graph) Witnesses(known map[string]bool) map[string][]string {
 // when nothing is derived.
 func (g *Graph) CheckWitnesses(known map[string]bool, witnesses map[string][]string) error {
 	closed := g.Closure(known)
-	for id, prereqs := range witnesses {
+	// Iterate over the witness ids in sorted order, not map order:
+	// ranging over the map would make which bad entry is reported
+	// first depend on Go's random map iteration, so the same bad
+	// witness could produce a different error on every call.
+	witnessIDs := make([]string, 0, len(witnesses))
+	for id := range witnesses {
+		witnessIDs = append(witnessIDs, id)
+	}
+	sort.Strings(witnessIDs)
+	for _, id := range witnessIDs {
+		prereqs := witnesses[id]
 		if !closed[id] {
 			return fmt.Errorf("witness for formula %s which is not derivable from the known set", id)
 		}
@@ -727,7 +743,7 @@ func (g *Graph) CheckWitnesses(known map[string]bool, witnesses map[string][]str
 		color[u] = black
 		return nil
 	}
-	for id := range witnesses {
+	for _, id := range witnessIDs {
 		if color[id] == white {
 			if err := visit(id); err != nil {
 				return err
