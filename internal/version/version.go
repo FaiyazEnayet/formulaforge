@@ -8,4 +8,4 @@
 package version
 
 // Version is the recorded release version, without a leading "v".
-const Version = "1.3.0"
+const Version = "1.4.0"
