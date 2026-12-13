@@ -10,10 +10,13 @@
 // unknown fields are rejected on load so identity data cannot be
 // smuggled into a record.
 //
-// Part 1 of FF-15 is this contract, the store, and the transparent
-// baseline in internal/planner. Wiring recording into the practice
-// command is part 2; nothing in the CLI records attempts yet, so
-// the default behavior of the shipped binary is unchanged.
+// FF-15 part 1 is this contract, the store, and the transparent
+// baseline in internal/planner. Part 2 wires recording into the
+// practice command behind an explicit opt-in flag, adds the
+// export, delete, and evaluate commands, and defines the default
+// store location and the persisted anonymous session id in
+// session.go. Without the flag the shipped binary records
+// nothing and creates no telemetry file.
 package attempts
 
 import (

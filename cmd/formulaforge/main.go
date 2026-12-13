@@ -367,6 +367,11 @@ func newRootCmd() *cobra.Command {
 			if n < 0 {
 				return fmt.Errorf("quiz size must not be negative: %d", n)
 			}
+			record, _ := cmd.Flags().GetBool("record-attempts")
+			dir, _ := cmd.Flags().GetString("attempts-dir")
+			if dir != "" && !record {
+				return fmt.Errorf("--attempts-dir only chooses where records go; add --record-attempts to opt in to recording")
+			}
 			return nil
 		},
 		Run: func(cmd *cobra.Command, args []string) {
@@ -398,8 +403,16 @@ func newRootCmd() *cobra.Command {
 			for i := range sheet.Formulas {
 				nameOf[sheet.Formulas[i].ID] = sheet.Formulas[i].Name
 			}
-			in := bufio.NewReader(os.Stdin)
+			record, _ := cmd.Flags().GetBool("record-attempts")
+			var starts []time.Time
+			var latencies []time.Duration
+			in := bufio.NewReader(cmd.InOrStdin())
 			ask := func(q practice.Question) []string {
+				start := time.Now()
+				defer func() {
+					starts = append(starts, start)
+					latencies = append(latencies, time.Since(start))
+				}()
 				switch q.Type {
 				case practice.TypeDerive:
 					fmt.Printf("\nDERIVE: '%s' builds on which formulas?\n", nameOf[q.Formula])
@@ -424,6 +437,19 @@ func newRootCmd() *cobra.Command {
 			}
 			summary := practice.RunSession(g, questions, ask)
 			fmt.Printf("\nscore: %d/%d\n", summary.Correct, summary.Total)
+			if record {
+				dirFlag, _ := cmd.Flags().GetString("attempts-dir")
+				dir, err := resolveAttemptsDir(dirFlag)
+				if err != nil {
+					fatal(err)
+				}
+				recorded, sessionID, err := recordPracticeSession(dir, summary, starts, latencies)
+				if err != nil {
+					fatal(fmt.Errorf("record attempts: %w", err))
+				}
+				fmt.Printf("recorded %d attempts locally in %s (anonymous session %s)\n", recorded, dir, sessionID)
+				fmt.Println("export, evaluate, or delete them any time with: formulaforge attempts export|evaluate|delete")
+			}
 			for _, r := range summary.Results {
 				if !r.OK && r.Question.Type == practice.TypeDerive {
 					f, _ := sheet.ByID(r.Question.Formula)
@@ -440,7 +466,10 @@ func newRootCmd() *cobra.Command {
 	practiceCmd.Flags().String("mode", "derive", "quiz mode: derive, order, state")
 	practiceCmd.Flags().Int("n", 10, "number of questions")
 	practiceCmd.Flags().Int64("seed", 7, "random seed")
+	practiceCmd.Flags().Bool("record-attempts", false, "opt in to recording attempts locally (off by default; nothing is recorded or created without it)")
+	practiceCmd.Flags().String("attempts-dir", "", "with --record-attempts: attempt store directory (default: per-user config dir)")
 	root.AddCommand(practiceCmd)
+	root.AddCommand(newAttemptsCmd())
 
 	dashCmd := &cobra.Command{
 		Use:   "dashboard",
