@@ -1,4 +1,4 @@
-# Learning telemetry and longitudinal evaluation (FF-15 part 1)
+# Learning telemetry and longitudinal evaluation (FF-15)
 
 The three quiz modes grade answers but keep no record of attempts,
 so mastery, acquisition time, and delayed retention cannot be
@@ -6,9 +6,10 @@ studied from the program's own output. FF-15 adds that record
 under a privacy-first contract. Part 1 is the contract, the local
 store, and a transparent baseline, pinned by a hand fixture and an
 independent oracle. Part 2 wires recording into the practice
-command behind explicit opt-in and runs the longitudinal
-evaluation on real attempt histories. Nothing in the CLI records
-attempts yet, so the shipped binary behaves exactly as before.
+command behind explicit opt-in, adds export, delete, and evaluate
+commands, and defines the longitudinal evaluation over a recorded
+history. Without the opt-in flag the shipped binary records
+nothing and creates no telemetry file, exactly as before.
 
 ## Privacy contract
 
@@ -16,10 +17,14 @@ attempts yet, so the shipped binary behaves exactly as before.
   no file before explicit opt-in, and a record attempt without
   opt-in is an error that writes nothing. Zero telemetry files
   before opt-in is a tested property, not a promise.
-- Records stay local. The store is one file,
-  `attempts.jsonl`, inside one directory the caller chooses.
-  There is no remote service, no sync, and no network call
-  anywhere in the new code.
+- Records stay local. The store is two files inside one
+  directory: `attempts.jsonl` for the records and `session-id`
+  for the persisted anonymous session id. By default the
+  directory is `formulaforge/attempts` under the per-user config
+  directory; `--attempts-dir` or the `FORMULAFORGE_ATTEMPTS_DIR`
+  environment variable chooses another. Neither the flag nor the
+  variable enables recording by itself. There is no remote
+  service, no sync, and no network call anywhere in the new code.
 - The schema carries no identity. A record is a formula id, a
   timestamp, an item type (derive, order, state), correctness,
   optional latency, a self-report status (none, known, unknown),
@@ -30,14 +35,15 @@ attempts yet, so the shipped binary behaves exactly as before.
 - Export is deterministic: the same records produce the same
   bytes regardless of recording order, in timestamp order with a
   total tie-breaking order, so exports can be diffed and hashed.
-- Delete is clear and scoped. `DeleteAll` removes the store file
-  and the directory if it is then empty, returns how many records
-  were removed, and works after opting out again so old records
-  are never stranded. `DeleteSession` removes exactly one
-  anonymous session's records. Nothing outside the store
-  directory is read, written, or deleted. The export and delete
-  round-trip removes 100% of user records under this scope, and
-  that is tested.
+- Delete is clear and scoped. `DeleteAll` removes the records
+  file and the session id file, and the directory if it is then
+  empty, returns how many records were removed, and works after
+  opting out again so old records are never stranded.
+  `DeleteSession` removes exactly one anonymous session's records
+  and, when the persisted id names that session, the identifier
+  itself. Nothing outside the store directory is read, written,
+  or deleted. The export and delete round-trip removes 100% of
+  user records under this scope, and that is tested.
 - Legacy schema version 0 records (no latency, no self-report)
   migrate on load to "not measured" values: latency stays absent
   and self-report becomes none. No value is invented during
@@ -99,8 +105,66 @@ into the fixture and moves none of these numbers.
 
 These fixture numbers check the arithmetic only. They say nothing
 about how well the baseline predicts real retention, and no
-performance claim is made from them. The forward path is part 2:
-opt-in recording in the practice command, export and delete
-commands, and the longitudinal evaluation on real histories with
-the split discipline above, where the baseline is the comparison
-floor for any predictor that follows.
+performance claim is made from them.
+
+## Recording, export, delete, evaluate (part 2)
+
+Recording is an explicit per-run opt-in:
+
+    formulaforge practice phy131 --record-attempts
+
+Without `--record-attempts`, practice records nothing and creates
+no directory and no file, and passing `--attempts-dir` without
+the opt-in flag is an error rather than a quiet way to start
+recording. With the flag, each graded question becomes one
+record: derive and state questions record their formula, an order
+question records the formula that had to be learned first,
+latency is the measured answer time, and a state question carries
+the learner's self-report. The anonymous session id is generated
+once from random bits on the first opted-in run, persisted in the
+store directory, and reused after that, so one learner's history
+stays one history without carrying any identity. A persisted id
+that is not a valid anonymous id is an error, never a silent
+regeneration that would split a history in two.
+
+Three commands work on the local record, and none of them records
+anything or creates the store directory:
+
+    formulaforge attempts export
+    formulaforge attempts evaluate --min-history 5
+    formulaforge attempts delete --yes
+
+Export prints the deterministic JSON document (or writes it with
+`--output`). Delete requires `--yes` and states its scope before
+that; `--session` narrows it to one anonymous session. Evaluate
+runs the longitudinal evaluation below on the current session, or
+on the session named with `--session`.
+
+## Longitudinal evaluation
+
+`EvaluateLongitudinal` walks one session's recorded history in
+timestamp order. After a warm-up of `--min-history` earlier
+attempts (default 5, which train but are not scored), each
+attempt is predicted from the tabulated correctness of strictly
+earlier attempts at the same formula in the same session, then
+scored. Attempts sharing a timestamp are all predicted from the
+counts before them, so simultaneous attempts never train each
+other, and later attempts never move an earlier prediction. Other
+sessions never enter training or scoring. Every prediction is
+kept in the result with its training counts, so the evaluation is
+auditable attempt by attempt.
+
+The same scored attempts are also scored under the fixed 0.5
+prior, the no-information floor. That comparison is the honest
+read on a history: a baseline that cannot beat the prior on it
+has learned nothing from it yet. Nothing is tuned on the history
+being scored; the smoothing and the prior are fixed by the
+baseline definition. Zero scored predictions is a defined empty
+result, not a score, and every probability carries the label
+"model estimate, not measured cognition".
+
+No real attempt history exists yet, because recording starts with
+this change, so no learning-efficacy result is reported here. The
+evaluation runs locally on the user's own recorded history once
+one exists, and the baseline is the comparison floor for any
+predictor that follows.

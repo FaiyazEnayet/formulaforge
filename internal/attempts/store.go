@@ -22,12 +22,14 @@ var ErrNotOptedIn = errors.New("attempt recording is off: explicit opt-in requir
 
 // Store is a local-only attempt store rooted at one directory.
 //
-// The documented scope of the store is exactly one file,
-// <dir>/attempts.jsonl. Export reads that file, DeleteAll removes
-// that file (and the directory itself if it is then empty), and
-// DeleteSession rewrites that file without one session's records.
-// Nothing outside that scope is read, written, or deleted, and no
-// operation touches the network.
+// The documented scope of the store is exactly two files,
+// <dir>/attempts.jsonl and <dir>/session-id (the persisted
+// anonymous session id, see session.go). Export reads the records
+// file, DeleteAll removes both files (and the directory itself if
+// it is then empty), and DeleteSession rewrites the records file
+// without one session's records and removes the session id file
+// when it names that session. Nothing outside that scope is read,
+// written, or deleted, and no operation touches the network.
 type Store struct {
 	dir     string
 	optedIn bool
@@ -152,9 +154,10 @@ func (s *Store) Export() ([]byte, error) {
 }
 
 // DeleteAll removes every user record under the documented scope:
-// the store file, and the store directory itself if nothing else
-// is in it. It returns how many records were removed. Deleting an
-// empty or never-created store removes zero records and is not an
+// the store file and the persisted session id, and the store
+// directory itself if nothing else is in it. It returns how many
+// records were removed. Deleting an empty or never-created store
+// removes zero records and is not an
 // error. Delete works whether or not recording is currently opted
 // in, so opting out never strands old records.
 func (s *Store) DeleteAll() (int, error) {
@@ -167,6 +170,9 @@ func (s *Store) DeleteAll() (int, error) {
 	if err := os.Remove(s.path()); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return 0, fmt.Errorf("delete attempt store: %w", err)
 	}
+	if err := os.Remove(s.sessionPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return 0, fmt.Errorf("delete anonymous session id: %w", err)
+	}
 	// Remove the directory only if it is empty now; anything else
 	// in it is outside the documented scope and stays untouched.
 	_ = os.Remove(s.dir)
@@ -175,8 +181,10 @@ func (s *Store) DeleteAll() (int, error) {
 
 // DeleteSession removes one anonymous session's records and
 // rewrites the store with the rest, in deterministic order. It
-// returns how many records were removed. If no records remain,
-// the store file is removed entirely.
+// returns how many records were removed. If the persisted session
+// id names this session, that file is removed too, so deleting a
+// session deletes its identifier as well as its records. If no
+// records remain, the store file is removed entirely.
 func (s *Store) DeleteSession(sessionID string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -191,6 +199,13 @@ func (s *Store) DeleteSession(sessionID string) (int, error) {
 			removed++
 		} else {
 			kept = append(kept, a)
+		}
+	}
+	if id, err := s.readSessionIDLocked(); err != nil {
+		return 0, err
+	} else if id == sessionID {
+		if err := os.Remove(s.sessionPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return 0, fmt.Errorf("delete anonymous session id: %w", err)
 		}
 	}
 	if removed == 0 {
