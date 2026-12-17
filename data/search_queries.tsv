@@ -1,0 +1,56 @@
+# Frozen relevance query set for FF-11. Written and adjudicated before any
+# candidate method was implemented or compared. Do not tune methods on the
+# held-out split; add new queries in a new version instead of editing these.
+# Columns: split, category, query, relevance, intention.
+# Relevance: sheet/formula-id:grade entries separated by semicolons.
+# Grade 3 = the formula the searcher means, 2 = strongly relevant,
+# 1 = related background. Relevant for MRR and Recall means grade >= 2.
+split	category	query	relevance	intention
+dev	exact-name	stokes theorem	ams261/stokes:3;ams261/green:1;ams261/div-theorem:1;ams261/flux:1	Find Stokes theorem by name
+dev	exact-name	chain rule	ams151/chain-rule:3;ams261/chain-rule:3;ams151/implicit:1	Find the chain rule in either calculus sheet
+dev	exact-name	eigenvalue	ams210/eigen-def:3;ams210/char-poly:2;ams210/eigenspace:2;ams210/diagonalization:1;ams210/symmetric-eigen:1	Find what an eigenvalue is
+dev	exact-name	dijkstra shortest path	cse213/dijkstra:3	Find Dijkstra shortest path algorithm
+dev	synonym	differentiation rules	ams151/power-rule:3;ams151/product-rule:3;ams151/quotient-rule:3;ams151/chain-rule:3;ams151/trig-derivs:2;ams151/exp-deriv:2;ams151/deriv-def:1	Find the derivative rules using the word differentiation
+dev	synonym	gravity force between masses	phy131/gravitation:3;phy131/weight:2;phy131/pe-grav:1	Find gravitational force using the word gravity
+dev	synonym	expectation of a random variable	cse213/expected-value:3	Find expected value using the word expectation
+dev	synonym	one to one function	cse113/one-to-one:3;cse213/injective:3;cse113/bijective:2;cse213/bijective:2;cse113/inverse-fn:1	Find injective functions spelled out in words
+dev	symbol	∂f/∂x	ams261/partial-def:3;ams261/gradient:2;ams261/directional:1	Find partial derivatives from the symbol
+dev	symbol	nabla	ams261/gradient:3;ams261/divergence:2;ams261/curl:2	Find the nabla operator formulas by its name
+dev	symbol	λ eigenvalue	ams210/eigen-def:3;ams210/char-poly:2;ams210/eigenspace:2	Find eigenvalues using the lambda symbol
+dev	symbol	χ² categorical	psy103/chi-square:3	Find the chi-square test from its symbol
+dev	phrase	integration by parts	ams161/parts:3	Find integration by parts as a phrase
+dev	phrase	area between curves	ams151/area-between:3	Find area between curves as a phrase
+dev	phrase	least squares normal equations	ams210/least-squares:3;ams210/projection:2	Find least squares and its normal equations
+dev	phrase	confidence interval margin of error	psy103/ci-95:3;psy103/std-error:1	Find the confidence interval formula
+dev	concept	trap a function between two functions with the same limit	ams151/squeeze:3;ams261/seq-squeeze:2	Describe the squeeze theorem without naming it
+dev	concept	how spread out the data is	psy103/sd-pop:3;psy103/sd-sample:2;psy103/variance-pop:2;psy103/variance-sample:2;psy103/range:1	Find measures of spread described in plain words
+dev	concept	floating force from displaced fluid	phy131/archimedes:3;phy131/density:1;phy131/pressure-depth:1	Describe buoyancy without naming Archimedes
+dev	concept	best fit line through a scatterplot	psy103/regression-line:3;psy103/regression-slope:2;psy103/correlation:1	Describe the regression line without naming it
+dev	topic-ambiguous	induction	cse113/weak-induction:3;cse213/weak-induction:3;cse113/strong-induction:2	One broad word covering several induction formulas
+dev	topic-ambiguous	series convergence test	ams161/integral-test:2;ams161/ratio-test:2;ams161/root-test:2;ams161/comparison-test:2;ams161/alternating-series:2;ams261/integral-test:2;ams261/ratio-test:2;ams261/root-test:2;ams261/comparison:2;ams261/alternating:2	Broad topic query where many tests are relevant
+dev	topic-ambiguous	derivative test	ams151/first-deriv-test:3;ams151/second-deriv-test:3;ams261/second-deriv-test:2	Broad query covering both derivative tests
+dev	topic-ambiguous	integral	ams151/ftc1:2;ams151/ftc2:2;ams151/antiderivative:2;ams161/parts:2;ams151/usub:2;ams261/double-rect:1;ams261/triple:1	One broad word covering many integral formulas
+heldout	exact-name	green theorem	ams261/green:3;ams261/stokes:2;ams261/line-vector:1;ams261/flux:1	Find Green theorem without the possessive
+heldout	exact-name	bayes formula	cse213/bayes:3;cse213/cond-prob:2	Find Bayes formula by name
+heldout	exact-name	gram schmidt orthogonal basis	ams210/gram-schmidt:3;ams210/orthogonal:2;ams210/basis:2;ams210/projection:1	Find Gram-Schmidt by name and purpose
+heldout	exact-name	rank nullity theorem	ams210/rank-nullity:3;ams210/rank:2;ams210/basis-count:2	Find the rank-nullity theorem by name
+heldout	synonym	differentiate a quotient	ams151/quotient-rule:3	Find the quotient rule using the verb differentiate
+heldout	synonym	antidifferentiation	ams151/antiderivative:3;ams151/usub:2;ams161/parts:1;ams151/ftc2:1	Find antiderivatives using the process name
+heldout	synonym	perpendicular vectors	ams210/orthogonal:3;ams210/dot:2;ams261/dot-prod:2;ams210/projection:1	Find orthogonality using the word perpendicular
+heldout	synonym	onto surjective function	cse113/onto:3;cse113/bijective:2;cse213/bijective:2;cse113/one-to-one:1	Find onto functions using the word surjective
+heldout	symbol	∇·F	ams261/divergence:3;ams261/div-theorem:2;ams261/flux:2;ams261/curl:1	Find divergence from the nabla dot symbol
+heldout	symbol	σ standard deviation	psy103/sd-pop:3;psy103/sd-sample:2;psy103/variance-pop:1;psy103/z-score:1	Find population standard deviation from sigma
+heldout	symbol	√ variance	psy103/sd-pop:3;psy103/sd-sample:2;psy103/variance-pop:1;psy103/variance-sample:1	Find standard deviation as the square root of variance
+heldout	symbol	λ characteristic polynomial	ams210/char-poly:3;ams210/eigen-def:2;ams210/eigenspace:1	Find the characteristic polynomial with lambda
+heldout	phrase	fundamental theorem of calculus	ams151/ftc1:3;ams151/ftc2:3;ams261/ftli:2	Find both parts of the fundamental theorem
+heldout	phrase	simple harmonic motion pendulum	phy131/shm:3;phy131/pendulum:3;phy131/shm-vel:2;phy131/shm-energy:2;phy131/resonance:1	Find harmonic motion and the pendulum together
+heldout	phrase	power series radius of convergence	ams161/power-series:3;ams261/power-series:3;ams261/interval-conv:2;ams161/taylor:1	Find power series and radius of convergence
+heldout	phrase	integration by substitution	ams151/usub:3;ams161/trig-sub:2;ams161/parts:1	Find u-substitution described as a phrase
+heldout	concept	continuous function hits every value between endpoints	ams151/ivt:3;ams151/continuity:2	Describe the intermediate value theorem
+heldout	concept	slope of the tangent line	ams151/deriv-def:3;ams151/linearization:2;ams261/tangent-plane:1	Describe the derivative as a tangent slope
+heldout	concept	probability of an event given another event happened	cse213/cond-prob:3;cse213/bayes:2;cse213/independent:1	Describe conditional probability in plain words
+heldout	concept	heat engine maximum efficiency	phy131/carnot:3;phy131/first-law:1;phy131/entropy:1	Describe Carnot efficiency without naming it
+heldout	topic-ambiguous	oscillation	phy131/shm:3;phy131/pendulum:2;phy131/resonance:2;phy131/standing-wave:1	One broad word covering oscillation formulas
+heldout	topic-ambiguous	series test convergence	ams161/integral-test:2;ams161/ratio-test:2;ams161/root-test:2;ams161/comparison-test:2;ams161/alternating-series:2;ams261/integral-test:2;ams261/ratio-test:2;ams261/root-test:2;ams261/comparison:2;ams261/alternating:2	Broad topic query where many tests are relevant
+heldout	topic-ambiguous	matrix inverse	ams210/inverse-def:3;ams210/inverse-2x2:3;ams210/inverse-exists:2;ams210/det-props:1	Broad query covering the inverse formulas
+heldout	topic-ambiguous	correlation regression	psy103/correlation:3;psy103/regression-line:2;psy103/regression-slope:2;psy103/r-squared:2;psy103/covariance:1	Broad topic query covering correlation and regression
