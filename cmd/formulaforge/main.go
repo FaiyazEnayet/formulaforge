@@ -374,6 +374,10 @@ func newRootCmd() *cobra.Command {
 			if top < 0 {
 				return fmt.Errorf("result limit must not be negative: %d", top)
 			}
+			method, _ := cmd.Flags().GetString("method")
+			if _, err := search.ParseMethod(method); err != nil {
+				return err
+			}
 			return nil
 		},
 		Run: func(cmd *cobra.Command, args []string) {
@@ -390,18 +394,30 @@ func newRootCmd() *cobra.Command {
 				sheets = map[string]*models.Sheet{only: s}
 			}
 			top, _ := cmd.Flags().GetInt("top")
-			hits := search.Search(sheets, args[0], top)
+			methodName, _ := cmd.Flags().GetString("method")
+			method, err := search.ParseMethod(methodName)
+			if err != nil {
+				fatal(err)
+			}
+			explain, _ := cmd.Flags().GetBool("explain")
+			hits := search.SearchWithMethod(sheets, args[0], top, method)
 			if len(hits) == 0 {
 				fmt.Println("no matches")
 				return
 			}
 			for _, h := range hits {
 				fmt.Printf("[%s] %s (%s)  score=%.1f\n", h.Sheet, h.Form.Name, h.Form.Topic, h.Score)
+				if explain {
+					fmt.Printf("    %s\n", h.Explanation)
+				}
 			}
 		},
 	}
 	searchCmd.Flags().String("sheet", "", "restrict to one sheet")
 	searchCmd.Flags().Int("top", 10, "max results")
+	searchCmd.Flags().String("method", string(search.DefaultMethod),
+		"ranking method: baseline, normalized-symbols, stemming-synonyms, phrase, bm25, graph-rerank")
+	searchCmd.Flags().Bool("explain", false, "show why each result matched")
 	root.AddCommand(searchCmd)
 
 	practiceCmd := &cobra.Command{

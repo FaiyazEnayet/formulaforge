@@ -5,7 +5,6 @@ package search
 
 import (
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/FaiyazEnayet/formulaforge/internal/models"
@@ -59,39 +58,19 @@ func ScoreFormula(f *models.Formula, terms []string) float64 {
 	return score
 }
 
-// Hit is one ranked search result.
+// Hit is one ranked search result. Explanation names the matched
+// terms and, for the graph-context method, the linked formulas that
+// contributed its separate bonus, so every ranking can be inspected.
 type Hit struct {
-	Score float64
-	Sheet string
-	Form  *models.Formula
+	Score       float64
+	Sheet       string
+	Form        *models.Formula
+	Explanation string
 }
 
-// Search ranks formulas across sheets. Returns at most topK hits.
+// Search ranks formulas across sheets with the default method, which
+// FF-11 selected by measurement on a frozen held-out query set (see
+// relevance.go). Returns at most topK hits.
 func Search(sheets map[string]*models.Sheet, query string, topK int) []Hit {
-	terms := Tokenize(query)
-	if len(terms) == 0 {
-		return nil
-	}
-	var hits []Hit
-	for sname, sheet := range sheets {
-		for i := range sheet.Formulas {
-			f := &sheet.Formulas[i]
-			if sc := ScoreFormula(f, terms); sc > 0 {
-				hits = append(hits, Hit{Score: sc, Sheet: sname, Form: f})
-			}
-		}
-	}
-	sort.Slice(hits, func(i, j int) bool {
-		if hits[i].Score != hits[j].Score {
-			return hits[i].Score > hits[j].Score
-		}
-		if hits[i].Sheet != hits[j].Sheet {
-			return hits[i].Sheet < hits[j].Sheet
-		}
-		return hits[i].Form.ID < hits[j].Form.ID
-	})
-	if topK > 0 && len(hits) > topK {
-		hits = hits[:topK]
-	}
-	return hits
+	return SearchWithMethod(sheets, query, topK, DefaultMethod)
 }
