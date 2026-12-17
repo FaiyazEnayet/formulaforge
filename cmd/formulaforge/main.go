@@ -137,7 +137,9 @@ func newRootCmd() *cobra.Command {
 			}
 			var costPlan *planner.CostAwarePlan
 			costOpts := costAwareOptionsFromFlags(cmd)
-			if costOpts.enabled {
+			objectivesFlag, _ := cmd.Flags().GetBool("objectives")
+			explicitCostAware, _ := cmd.Flags().GetBool("cost-aware")
+			if costOpts.enabled && !(objectivesFlag && !explicitCostAware) {
 				if tp == nil {
 					fatal(fmt.Errorf("cost-aware planning needs --target"))
 				}
@@ -146,6 +148,17 @@ func newRootCmd() *cobra.Command {
 					fatal(err)
 				}
 				costPlan = p
+			}
+			var objectivePolicies []planner.PolicyResult
+			if objectives, _ := cmd.Flags().GetBool("objectives"); objectives {
+				if tp == nil {
+					fatal(fmt.Errorf("--objectives needs --target"))
+				}
+				policies, err := buildObjectivePolicies(g, sheet, tp.targets, costOpts)
+				if err != nil {
+					fatal(err)
+				}
+				objectivePolicies = policies
 			}
 			var cmp *planner.Comparison
 			if spec, _ := cmd.Flags().GetString("compare"); spec != "" {
@@ -203,6 +216,9 @@ func newRootCmd() *cobra.Command {
 				if costPlan != nil {
 					payload["cost_aware_plan"] = costPlan
 				}
+				if objectivePolicies != nil {
+					payload["objective_policies"] = objectivePolicies
+				}
 				if out == "" {
 					out = args[0] + ".graph.json"
 				}
@@ -252,6 +268,9 @@ func newRootCmd() *cobra.Command {
 				if costPlan != nil {
 					printCostAwarePlan(sheet, costPlan)
 				}
+				if objectivePolicies != nil {
+					printObjectivePolicies(sheet, objectivePolicies)
+				}
 			}
 		},
 	}
@@ -260,6 +279,7 @@ func newRootCmd() *cobra.Command {
 	graphCmd.Flags().Int("search-nodes", 0, "with --target: stop the exact search after this many branch nodes (0 = no cap)")
 	graphCmd.Flags().Duration("search-timeout", 0, "with --target: stop the exact search after this long (0 = no cap)")
 	graphCmd.Flags().String("compare", "", "with --target: comma-separated perturbations to compare, e.g. remove-edge:c:t1,add-prior:c,set-cost:c:5")
+	graphCmd.Flags().Bool("objectives", false, "with --target and --budget: compare the named objective-specific study policies (fewest memorized, minimum stated learning time, most targets at budget, most weighted importance at budget, robust coverage without uncertain links, plus the greedy heuristic)")
 	graphCmd.Flags().Bool("cost-aware", false, "with --target: plan around documented acquisition costs (sheet acquisition_cost inputs, or --acquisition-costs) instead of formula counts")
 	graphCmd.Flags().String("acquisition-costs", "", "with --target: comma-separated id=cost acquisition costs; unmentioned formulas default to unit cost unless --strict-costs")
 	graphCmd.Flags().String("cost-source", "", "acquisition cost source: user-supplied or empirical (default: the sheet's stated source, else user-supplied)")
@@ -788,46 +808,12 @@ func buildCostAwarePlan(g *graph.Graph, sheet *models.Sheet, targets []string, o
 	if o.weightsSpec != "" && !o.budgetSet {
 		return nil, fmt.Errorf("--target-weights needs --budget: target weights exist only in the partial-coverage objective")
 	}
-	costs := planner.AcquisitionCosts{}
-	if o.costsSpec != "" {
-		parsed, err := parseIDFloatSpec(o.costsSpec, "acquisition cost")
-		if err != nil {
-			return nil, err
-		}
-		costs.Costs = parsed
-		costs.Source = planner.CostSourceUserSupplied
-		costs.Note = "supplied on the command line"
-	} else {
-		sheetCosts, source, note, err := sheet.AcquisitionCostInputs()
-		if err != nil {
-			return nil, err
-		}
-		costs.Costs = sheetCosts
-		if source != "" {
-			costs.Source = planner.CostSource(source)
-			costs.Note = note
-		} else {
-			costs.Source = planner.CostSourceUserSupplied
-			costs.Note = "no stated costs; every formula at unit cost"
-		}
+	costs, err := resolveAcquisitionCosts(sheet, o)
+	if err != nil {
+		return nil, err
 	}
-	if o.source != "" {
-		costs.Source = planner.CostSource(o.source)
-	}
-	if o.note != "" {
-		costs.Note = o.note
-	}
-	if o.strict {
-		costs.Missing = planner.MissingCostError
-	}
-	var prior []string
-	for _, id := range strings.Split(o.priorSpec, ",") {
-		if id = strings.TrimSpace(id); id != "" {
-			prior = append(prior, id)
-		}
-	}
+	prior := parsePriorSpec(o.priorSpec)
 	var plan planner.CostAwarePlan
-	var err error
 	if o.budgetSet {
 		var weights map[string]float64
 		if o.weightsSpec != "" {
@@ -872,6 +858,105 @@ func parseIDFloatSpec(spec, what string) (map[string]float64, error) {
 		return nil, fmt.Errorf("%s spec needs at least one id=value pair", what)
 	}
 	return out, nil
+}
+
+// resolveAcquisitionCosts resolves the documented cost model:
+// command line costs, else the sheet's acquisition_cost inputs,
+// else unit costs stated as such.
+func resolveAcquisitionCosts(sheet *models.Sheet, o costAwareOptions) (planner.AcquisitionCosts, error) {
+	costs := planner.AcquisitionCosts{}
+	if o.costsSpec != "" {
+		parsed, err := parseIDFloatSpec(o.costsSpec, "acquisition cost")
+		if err != nil {
+			return costs, err
+		}
+		costs.Costs = parsed
+		costs.Source = planner.CostSourceUserSupplied
+		costs.Note = "supplied on the command line"
+	} else {
+		sheetCosts, source, note, err := sheet.AcquisitionCostInputs()
+		if err != nil {
+			return costs, err
+		}
+		costs.Costs = sheetCosts
+		if source != "" {
+			costs.Source = planner.CostSource(source)
+			costs.Note = note
+		} else {
+			costs.Source = planner.CostSourceUserSupplied
+			costs.Note = "no stated costs; every formula at unit cost"
+		}
+	}
+	if o.source != "" {
+		costs.Source = planner.CostSource(o.source)
+	}
+	if o.note != "" {
+		costs.Note = o.note
+	}
+	if o.strict {
+		costs.Missing = planner.MissingCostError
+	}
+	return costs, nil
+}
+
+// parsePriorSpec parses the comma-separated prior-knowledge ids.
+func parsePriorSpec(spec string) []string {
+	var prior []string
+	for _, id := range strings.Split(spec, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			prior = append(prior, id)
+		}
+	}
+	return prior
+}
+
+// buildObjectivePolicies runs the named objective-specific study
+// policies (FF-09). The stated learning times come from the same
+// documented cost model as cost-aware planning, target weights
+// become target importance, and a budget is required because the
+// budgeted policies are part of the comparison.
+func buildObjectivePolicies(g *graph.Graph, sheet *models.Sheet, targets []string, o costAwareOptions) ([]planner.PolicyResult, error) {
+	if !o.budgetSet {
+		return nil, fmt.Errorf("--objectives needs --budget: the budgeted policies compare answers at a stated learning-time budget")
+	}
+	costs, err := resolveAcquisitionCosts(sheet, o)
+	if err != nil {
+		return nil, err
+	}
+	var importance map[string]float64
+	if o.weightsSpec != "" {
+		importance, err = parseIDFloatSpec(o.weightsSpec, "target weight")
+		if err != nil {
+			return nil, err
+		}
+	}
+	budget := o.budget
+	return planner.CompareObjectivePolicies(g, planner.ObjectiveRequest{
+		Targets:      targets,
+		Prior:        parsePriorSpec(o.priorSpec),
+		LearningTime: &costs,
+		Importance:   importance,
+		Budget:       &budget,
+	})
+}
+
+// printObjectivePolicies prints every named policy with its
+// explanation, solution kind, set, and objective value, so no set
+// reads as best in a universal sense.
+func printObjectivePolicies(sheet *models.Sheet, policies []planner.PolicyResult) {
+	fmt.Println("  objective-specific study policies:")
+	for _, p := range policies {
+		fmt.Printf("    %s (%s): %g %s, total stated learning time %g\n",
+			p.Objective, p.SolutionKind, p.ObjectiveValue, p.ObjectiveUnit, p.TotalLearningTime)
+		fmt.Printf("      %s\n", p.Explanation)
+		for _, id := range p.Set {
+			f, _ := sheet.ByID(id)
+			fmt.Printf("      - %s\n", f.Name)
+		}
+		if len(p.UncoveredTargets) > 0 {
+			fmt.Printf("      uncovered targets: %s\n", strings.Join(p.UncoveredTargets, ", "))
+		}
+	}
 }
 
 // printCostAwarePlan prints the objective, chosen set, total,
