@@ -7,6 +7,7 @@ import (
 	"embed"
 	"fmt"
 	"io"
+	"math"
 	"sort"
 	"strings"
 
@@ -55,6 +56,18 @@ type Formula struct {
 	Conditions              string           `yaml:"conditions,omitempty"`
 	Notation                string           `yaml:"notation,omitempty"`
 	Units                   string           `yaml:"units,omitempty"`
+
+	// AcquisitionCost is an optional documented planning number:
+	// what acquiring this formula is expected to cost, in whatever
+	// unit AcquisitionCostNote states. It is user-supplied or
+	// empirical, never a claim about true learning difficulty, and
+	// nothing reads it unless a cost-aware plan is requested.
+	// Load validates the trio together: a cost needs a source of
+	// "user-supplied" or "empirical" and a note, and a source or
+	// note without a cost is rejected.
+	AcquisitionCost       *float64 `yaml:"acquisition_cost,omitempty"`
+	AcquisitionCostSource string   `yaml:"acquisition_cost_source,omitempty"`
+	AcquisitionCostNote   string   `yaml:"acquisition_cost_note,omitempty"`
 }
 
 // DerivationRule is the certified statement of one derivation path:
@@ -393,6 +406,9 @@ func Load(data []byte) (*Sheet, error) {
 				return nil, fmt.Errorf("formula %s has invalid derivation rule status: %q", f.ID, rule.Status)
 			}
 		}
+		if err := checkAcquisitionCost(f); err != nil {
+			return nil, err
+		}
 		// normalize tags
 		for j, t := range f.Tags {
 			f.Tags[j] = strings.TrimSpace(t)
@@ -402,6 +418,67 @@ func Load(data []byte) (*Sheet, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// Acquisition cost sources accepted on sheet formulas. A cost is a
+// documented planning number, so its origin is always one of these
+// two; anything else would read as a difficulty claim the sheet
+// cannot support.
+const (
+	AcquisitionCostUserSupplied = "user-supplied"
+	AcquisitionCostEmpirical    = "empirical"
+)
+
+// checkAcquisitionCost validates one formula's optional acquisition
+// cost trio: a present cost is nonnegative and finite with a known
+// source and a note; a source or note without a cost is rejected
+// instead of silently ignored.
+func checkAcquisitionCost(f *Formula) error {
+	if f.AcquisitionCost == nil {
+		if f.AcquisitionCostSource != "" || strings.TrimSpace(f.AcquisitionCostNote) != "" {
+			return fmt.Errorf("formula %s states an acquisition cost source or note without a cost", f.ID)
+		}
+		return nil
+	}
+	c := *f.AcquisitionCost
+	if math.IsNaN(c) || math.IsInf(c, 0) || c < 0 {
+		return fmt.Errorf("formula %s acquisition cost is %v, want a nonnegative finite number", f.ID, c)
+	}
+	switch f.AcquisitionCostSource {
+	case AcquisitionCostUserSupplied, AcquisitionCostEmpirical:
+	default:
+		return fmt.Errorf("formula %s acquisition cost source is %q, want %q or %q",
+			f.ID, f.AcquisitionCostSource, AcquisitionCostUserSupplied, AcquisitionCostEmpirical)
+	}
+	if strings.TrimSpace(f.AcquisitionCostNote) == "" {
+		return fmt.Errorf("formula %s acquisition cost needs a note saying what it represents", f.ID)
+	}
+	return nil
+}
+
+// AcquisitionCostInputs collects the sheet's documented acquisition
+// costs as one cost model: the per-formula costs plus the shared
+// source and note. Formulas that state costs must agree on the
+// source and note, because one plan rests on one documented cost
+// model; disagreement is an error naming the conflict. A sheet
+// with no costs returns empty values and no error.
+func (s *Sheet) AcquisitionCostInputs() (costs map[string]float64, source, note string, err error) {
+	costs = map[string]float64{}
+	for i := range s.Formulas {
+		f := &s.Formulas[i]
+		if f.AcquisitionCost == nil {
+			continue
+		}
+		if source == "" {
+			source, note = f.AcquisitionCostSource, strings.TrimSpace(f.AcquisitionCostNote)
+		} else if f.AcquisitionCostSource != source || strings.TrimSpace(f.AcquisitionCostNote) != note {
+			return nil, "", "", fmt.Errorf(
+				"acquisition costs disagree on source or note: %s states %q (%s), earlier formulas state %q (%s)",
+				f.ID, f.AcquisitionCostSource, strings.TrimSpace(f.AcquisitionCostNote), source, note)
+		}
+		costs[f.ID] = *f.AcquisitionCost
+	}
+	return costs, source, note, nil
 }
 
 // checkConceptualCycle rejects cycles in the conceptual-prerequisite

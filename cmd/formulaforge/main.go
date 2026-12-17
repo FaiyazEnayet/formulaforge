@@ -135,6 +135,18 @@ func newRootCmd() *cobra.Command {
 					tp = &targetPlan{targets: targets, set: ms, proof: graph.ProofOptimal, exact: true, witness: w}
 				}
 			}
+			var costPlan *planner.CostAwarePlan
+			costOpts := costAwareOptionsFromFlags(cmd)
+			if costOpts.enabled {
+				if tp == nil {
+					fatal(fmt.Errorf("cost-aware planning needs --target"))
+				}
+				p, err := buildCostAwarePlan(g, sheet, tp.targets, costOpts)
+				if err != nil {
+					fatal(err)
+				}
+				costPlan = p
+			}
 			var cmp *planner.Comparison
 			if spec, _ := cmd.Flags().GetString("compare"); spec != "" {
 				if tp == nil {
@@ -188,6 +200,9 @@ func newRootCmd() *cobra.Command {
 				if cmp != nil {
 					payload["counterfactual"] = cmp
 				}
+				if costPlan != nil {
+					payload["cost_aware_plan"] = costPlan
+				}
 				if out == "" {
 					out = args[0] + ".graph.json"
 				}
@@ -234,6 +249,9 @@ func newRootCmd() *cobra.Command {
 				if cmp != nil {
 					printComparison(cmp)
 				}
+				if costPlan != nil {
+					printCostAwarePlan(sheet, costPlan)
+				}
 			}
 		},
 	}
@@ -242,6 +260,14 @@ func newRootCmd() *cobra.Command {
 	graphCmd.Flags().Int("search-nodes", 0, "with --target: stop the exact search after this many branch nodes (0 = no cap)")
 	graphCmd.Flags().Duration("search-timeout", 0, "with --target: stop the exact search after this long (0 = no cap)")
 	graphCmd.Flags().String("compare", "", "with --target: comma-separated perturbations to compare, e.g. remove-edge:c:t1,add-prior:c,set-cost:c:5")
+	graphCmd.Flags().Bool("cost-aware", false, "with --target: plan around documented acquisition costs (sheet acquisition_cost inputs, or --acquisition-costs) instead of formula counts")
+	graphCmd.Flags().String("acquisition-costs", "", "with --target: comma-separated id=cost acquisition costs; unmentioned formulas default to unit cost unless --strict-costs")
+	graphCmd.Flags().String("cost-source", "", "acquisition cost source: user-supplied or empirical (default: the sheet's stated source, else user-supplied)")
+	graphCmd.Flags().String("cost-note", "", "what the acquisition costs represent and where they came from")
+	graphCmd.Flags().Bool("strict-costs", false, "with cost-aware planning: error when a candidate formula has no stated cost, instead of the unit-cost default")
+	graphCmd.Flags().String("prior", "", "with cost-aware planning: comma-separated formula ids already known")
+	graphCmd.Flags().String("target-weights", "", "partial coverage only: comma-separated target id=weight pairs; requires --budget")
+	graphCmd.Flags().Float64("budget", 0, "partial coverage only: total acquisition cost budget; maximizes covered target weight within it")
 	graphCmd.Flags().StringP("output", "o", "", "output file for --json")
 	root.AddCommand(graphCmd)
 
@@ -716,6 +742,167 @@ func printComparison(cmp *planner.Comparison) {
 		}
 		fmt.Printf("    %s: set %v (size %+d, cost %+d); added %s; removed %s\n", ch.Perturbation, ch.Plan.MemorizeSet, ch.SizeDelta, ch.CostDelta, added, removed)
 	}
+}
+
+// costAwareOptions carries the graph command's cost-aware flags.
+// Planning around costs is opt-in: enabled is set only when the
+// user passes --cost-aware or one of the cost flags, and the count
+// plan above it is unchanged either way.
+type costAwareOptions struct {
+	enabled     bool
+	costsSpec   string
+	source      string
+	note        string
+	strict      bool
+	priorSpec   string
+	weightsSpec string
+	budget      float64
+	budgetSet   bool
+}
+
+func costAwareOptionsFromFlags(cmd *cobra.Command) costAwareOptions {
+	var o costAwareOptions
+	o.enabled, _ = cmd.Flags().GetBool("cost-aware")
+	o.costsSpec, _ = cmd.Flags().GetString("acquisition-costs")
+	o.source, _ = cmd.Flags().GetString("cost-source")
+	o.note, _ = cmd.Flags().GetString("cost-note")
+	o.strict, _ = cmd.Flags().GetBool("strict-costs")
+	o.priorSpec, _ = cmd.Flags().GetString("prior")
+	o.weightsSpec, _ = cmd.Flags().GetString("target-weights")
+	o.budget, _ = cmd.Flags().GetFloat64("budget")
+	o.budgetSet = cmd.Flags().Changed("budget")
+	if o.costsSpec != "" || o.source != "" || o.note != "" || o.strict ||
+		o.priorSpec != "" || o.weightsSpec != "" || o.budgetSet {
+		o.enabled = true
+	}
+	return o
+}
+
+// buildCostAwarePlan resolves the documented cost model (command
+// line costs, else the sheet's acquisition_cost inputs, else unit
+// costs stated as such) and runs the objective the flags select:
+// full coverage by default, partial coverage when a budget is set.
+// Target weights without a budget are an error, because weights
+// exist only in the partial-coverage objective.
+func buildCostAwarePlan(g *graph.Graph, sheet *models.Sheet, targets []string, o costAwareOptions) (*planner.CostAwarePlan, error) {
+	if o.weightsSpec != "" && !o.budgetSet {
+		return nil, fmt.Errorf("--target-weights needs --budget: target weights exist only in the partial-coverage objective")
+	}
+	costs := planner.AcquisitionCosts{}
+	if o.costsSpec != "" {
+		parsed, err := parseIDFloatSpec(o.costsSpec, "acquisition cost")
+		if err != nil {
+			return nil, err
+		}
+		costs.Costs = parsed
+		costs.Source = planner.CostSourceUserSupplied
+		costs.Note = "supplied on the command line"
+	} else {
+		sheetCosts, source, note, err := sheet.AcquisitionCostInputs()
+		if err != nil {
+			return nil, err
+		}
+		costs.Costs = sheetCosts
+		if source != "" {
+			costs.Source = planner.CostSource(source)
+			costs.Note = note
+		} else {
+			costs.Source = planner.CostSourceUserSupplied
+			costs.Note = "no stated costs; every formula at unit cost"
+		}
+	}
+	if o.source != "" {
+		costs.Source = planner.CostSource(o.source)
+	}
+	if o.note != "" {
+		costs.Note = o.note
+	}
+	if o.strict {
+		costs.Missing = planner.MissingCostError
+	}
+	var prior []string
+	for _, id := range strings.Split(o.priorSpec, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			prior = append(prior, id)
+		}
+	}
+	var plan planner.CostAwarePlan
+	var err error
+	if o.budgetSet {
+		var weights map[string]float64
+		if o.weightsSpec != "" {
+			weights, err = parseIDFloatSpec(o.weightsSpec, "target weight")
+			if err != nil {
+				return nil, err
+			}
+		}
+		plan, err = planner.PartialCoverageFor(g, targets, prior, costs, weights, o.budget)
+	} else {
+		plan, err = planner.MinCostFor(g, targets, prior, costs)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &plan, nil
+}
+
+// parseIDFloatSpec parses comma-separated id=value pairs.
+func parseIDFloatSpec(spec, what string) (map[string]float64, error) {
+	out := map[string]float64{}
+	for _, part := range strings.Split(spec, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		id, value, ok := strings.Cut(part, "=")
+		id = strings.TrimSpace(id)
+		if !ok || id == "" {
+			return nil, fmt.Errorf("bad %s %q, want id=value", what, part)
+		}
+		if _, dup := out[id]; dup {
+			return nil, fmt.Errorf("duplicate %s for %s", what, id)
+		}
+		v, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+		if err != nil {
+			return nil, fmt.Errorf("bad %s %q: value is not a number", what, part)
+		}
+		out[id] = v
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%s spec needs at least one id=value pair", what)
+	}
+	return out, nil
+}
+
+// printCostAwarePlan prints the objective, chosen set, total,
+// assumptions, and the sensitivity entries that would move the set.
+// The full sensitivity report is in the JSON output.
+func printCostAwarePlan(sheet *models.Sheet, plan *planner.CostAwarePlan) {
+	fmt.Printf("  cost-aware plan (%s, %s):\n", plan.Objective, plan.OptimalityStatus)
+	fmt.Printf("    objective: %s\n", plan.ObjectiveDefinition)
+	for _, id := range plan.ChosenNodes {
+		f, _ := sheet.ByID(id)
+		fmt.Printf("    - %s (cost %g)\n", f.Name, plan.AcquisitionCosts[id])
+	}
+	fmt.Printf("    total objective: %g\n", plan.TotalObjective)
+	if plan.Budget != nil {
+		fmt.Printf("    covered weight: %g within budget %g; uncovered targets: %s\n",
+			plan.CoveredWeight, *plan.Budget, strings.Join(plan.UncoveredTargets, ", "))
+	}
+	fmt.Println("    assumptions:")
+	for _, a := range plan.Assumptions {
+		fmt.Printf("      - %s\n", a)
+	}
+	changed := 0
+	for _, s := range plan.Sensitivity {
+		if s.SetChanged {
+			changed++
+			fmt.Printf("    sensitivity: %s %s (%g to %g) changes the set to %v at total %g\n",
+				s.ID, s.Perturbation, s.BaseCost, s.PerturbedCost, s.ChosenNodes, s.NewTotalObjective)
+		}
+	}
+	fmt.Printf("    sensitivity: %d of %d single-cost perturbations change the chosen set (full report in --json)\n",
+		changed, len(plan.Sensitivity))
 }
 
 func readLine(in *bufio.Reader) string {
