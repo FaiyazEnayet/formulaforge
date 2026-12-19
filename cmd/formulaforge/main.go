@@ -89,6 +89,15 @@ func newRootCmd() *cobra.Command {
 		Use:   "graph <sheet>",
 		Short: "Dependency graph stats and centrality",
 		Args:  cobra.ExactArgs(1),
+		PreRunE: func(cmd *cobra.Command, args []string) error {
+			if maxNodes, _ := cmd.Flags().GetInt("search-nodes"); maxNodes < 0 {
+				return fmt.Errorf("search node cap must not be negative: %d (0 means no cap)", maxNodes)
+			}
+			if maxDur, _ := cmd.Flags().GetDuration("search-timeout"); maxDur < 0 {
+				return fmt.Errorf("search timeout must not be negative: %s (0 means no cap)", maxDur)
+			}
+			return nil
+		},
 		Run: func(cmd *cobra.Command, args []string) {
 			sheet := mustSheet(args[0])
 			g := mustGraph(sheet)
@@ -466,39 +475,82 @@ func newRootCmd() *cobra.Command {
 				nameOf[sheet.Formulas[i].ID] = sheet.Formulas[i].Name
 			}
 			record, _ := cmd.Flags().GetBool("record-attempts")
+			out := cmd.OutOrStdout()
 			var starts []time.Time
 			var latencies []time.Duration
 			in := bufio.NewReader(cmd.InOrStdin())
-			ask := func(q practice.Question) []string {
-				start := time.Now()
-				defer func() {
-					starts = append(starts, start)
-					latencies = append(latencies, time.Since(start))
-				}()
+			// ask returns the answer and whether one was given. Input
+			// ending mid-session (closed terminal, short pipe) is not
+			// an answer: the question is left ungraded and unrecorded
+			// instead of counting as a default choice. A typo at a
+			// choice prompt asks again rather than being graded as
+			// the other choice.
+			ask := func(q practice.Question) ([]string, bool) {
 				switch q.Type {
 				case practice.TypeDerive:
-					fmt.Printf("\nDERIVE: '%s' builds on which formulas?\n", nameOf[q.Formula])
-					fmt.Println("  (comma-separated ids; name one complete set that together derives it)")
-					fmt.Println("  (available: " + strings.Join(sortedKeys(g.Nodes), ", ") + ")")
-					line := readLine(in)
-					return strings.Split(line, ",")
-				case practice.TypeOrder:
-					fmt.Printf("\nORDER: which must be learned first?\n  1) %s\n  2) %s\n", nameOf[q.First], nameOf[q.Second])
-					fmt.Print("1 or 2 > ")
-					pick := strings.TrimSpace(readLine(in))
-					if pick == "1" {
-						return []string{q.First}
+					fmt.Fprintf(out, "\nDERIVE: '%s' builds on which formulas?\n", nameOf[q.Formula])
+					fmt.Fprintln(out, "  (comma-separated ids; name one complete set that together derives it)")
+					fmt.Fprintln(out, "  (available: "+strings.Join(sortedKeys(g.Nodes), ", ")+")")
+					line, ok := readAnswerLine(in)
+					if !ok {
+						return nil, false
 					}
-					return []string{q.Second}
+					return strings.Split(line, ","), true
+				case practice.TypeOrder:
+					fmt.Fprintf(out, "\nORDER: which must be learned first?\n  1) %s\n  2) %s\n", nameOf[q.First], nameOf[q.Second])
+					for {
+						fmt.Fprint(out, "1 or 2 > ")
+						line, ok := readAnswerLine(in)
+						if !ok {
+							return nil, false
+						}
+						switch strings.TrimSpace(line) {
+						case "1":
+							return []string{q.First}, true
+						case "2":
+							return []string{q.Second}, true
+						default:
+							fmt.Fprintln(out, "  please answer 1 or 2")
+						}
+					}
 				default:
 					f, _ := sheet.ByID(q.Formula)
-					fmt.Printf("\nSTATE: %s\n  %s\n", f.Name, f.Description)
-					fmt.Print("did you recall it? (y/n) > ")
-					return []string{readLine(in)}
+					fmt.Fprintf(out, "\nSTATE: %s\n  %s\n", f.Name, f.Description)
+					for {
+						fmt.Fprint(out, "did you recall it? (y/n) > ")
+						line, ok := readAnswerLine(in)
+						if !ok {
+							return nil, false
+						}
+						switch strings.ToLower(strings.TrimSpace(line)) {
+						case "y", "yes", "n", "no":
+							return []string{line}, true
+						default:
+							fmt.Fprintln(out, "  please answer y or n")
+						}
+					}
 				}
 			}
-			summary := practice.RunSession(g, questions, ask)
-			fmt.Printf("\nscore: %d/%d\n", summary.Correct, summary.Total)
+			var summary practice.Summary
+			inputEnded := false
+			for _, q := range questions {
+				start := time.Now()
+				answer, answered := ask(q)
+				if !answered {
+					inputEnded = true
+					break
+				}
+				starts = append(starts, start)
+				latencies = append(latencies, time.Since(start))
+				one := practice.RunSession(g, []practice.Question{q}, func(practice.Question) []string { return answer })
+				summary.Results = append(summary.Results, one.Results...)
+				summary.Correct += one.Correct
+				summary.Total += one.Total
+			}
+			if inputEnded {
+				fmt.Fprintf(out, "\ninput ended, session stopped after %d of %d questions; unanswered questions are not graded or recorded\n", summary.Total, len(questions))
+			}
+			fmt.Fprintf(out, "\nscore: %d/%d\n", summary.Correct, summary.Total)
 			if record {
 				dirFlag, _ := cmd.Flags().GetString("attempts-dir")
 				dir, err := resolveAttemptsDir(dirFlag)
@@ -509,8 +561,8 @@ func newRootCmd() *cobra.Command {
 				if err != nil {
 					fatal(fmt.Errorf("record attempts: %w", err))
 				}
-				fmt.Printf("recorded %d attempts locally in %s (anonymous session %s)\n", recorded, dir, sessionID)
-				fmt.Println("export, evaluate, or delete them any time with: formulaforge attempts export|evaluate|delete")
+				fmt.Fprintf(out, "recorded %d attempts locally in %s (anonymous session %s)\n", recorded, dir, sessionID)
+				fmt.Fprintln(out, "export, evaluate, or delete them any time with: formulaforge attempts export|evaluate|delete")
 			}
 			for _, r := range summary.Results {
 				if !r.OK && r.Question.Type == practice.TypeDerive {
@@ -520,7 +572,7 @@ func newRootCmd() *cobra.Command {
 					for _, p := range expl.Paths {
 						ways = append(ways, strings.Join(sheet.Names(p), " and "))
 					}
-					fmt.Printf("  miss: %s -> %s\n", nameOf[r.Question.Formula], strings.Join(ways, "  OR  "))
+					fmt.Fprintf(out, "  miss: %s -> %s\n", nameOf[r.Question.Formula], strings.Join(ways, "  OR  "))
 				}
 			}
 		},
@@ -1006,9 +1058,17 @@ func printCostAwarePlan(sheet *models.Sheet, plan *planner.CostAwarePlan) {
 		changed, len(plan.Sensitivity))
 }
 
-func readLine(in *bufio.Reader) string {
-	line, _ := in.ReadString('\n')
-	return strings.TrimRight(line, "\r\n")
+// readAnswerLine reads one answer line. The second result is false
+// when the input ended before any answer was given, so callers can
+// tell a closed input apart from a blank answer: a blank line is an
+// answer, end of input is not. A final line without a trailing
+// newline still counts as an answer.
+func readAnswerLine(in *bufio.Reader) (string, bool) {
+	line, err := in.ReadString('\n')
+	if err != nil && line == "" {
+		return "", false
+	}
+	return strings.TrimRight(line, "\r\n"), true
 }
 
 func sortedKeys(in []string) []string {
