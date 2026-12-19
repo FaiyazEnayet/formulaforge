@@ -1168,6 +1168,12 @@ func (g *Graph) MinMemorizeForBounded(ctx context.Context, targets []string, pri
 // use MinMemorizeForBounded (all techniques on); tests use this
 // hook to run each technique alone and in combination.
 func (g *Graph) minMemorizeForBoundedWithOpts(ctx context.Context, targets []string, prior []string, budget SearchBudget, opts searchOpts) (BoundedSearchResult, error) {
+	if budget.MaxNodes < 0 {
+		return BoundedSearchResult{}, fmt.Errorf("search budget MaxNodes must not be negative: %d (0 means no cap)", budget.MaxNodes)
+	}
+	if budget.MaxDuration < 0 {
+		return BoundedSearchResult{}, fmt.Errorf("search budget MaxDuration must not be negative: %s (0 means no cap)", budget.MaxDuration)
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
