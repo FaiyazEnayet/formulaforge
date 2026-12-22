@@ -134,7 +134,12 @@ func HTML(sheet *models.Sheet) (string, error) {
 			}
 			b.WriteString("<div class='card' id='" + html.EscapeString(f.ID) + "'>\n")
 			b.WriteString("<h3>" + html.EscapeString(f.Name) + "</h3>\n")
-			b.WriteString("<div class='math'>$$" + f.Latex + "$$</div>\n")
+			// Escape the math like every other field: the browser
+			// parses the page before KaTeX reads the text, so a bare
+			// < in \sum_{j<k} would start a tag and swallow the rest
+			// of the formula, and a bare & could start an entity.
+			// Escaped, KaTeX receives the original LaTeX as text.
+			b.WriteString("<div class='math'>$$" + html.EscapeString(f.Latex) + "$$</div>\n")
 			if f.Description != "" {
 				b.WriteString("<p class='desc'>" + html.EscapeString(f.Description) + "</p>\n")
 			}

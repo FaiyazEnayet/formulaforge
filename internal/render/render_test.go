@@ -35,7 +35,7 @@ func TestHTMLHasKaTeXAndFormulas(t *testing.T) {
 			if !strings.Contains(out, html.EscapeString(f.Name)) {
 				t.Errorf("%s: HTML missing formula name %q", name, f.Name)
 			}
-			if !strings.Contains(out, f.Latex) {
+			if !strings.Contains(out, html.EscapeString(f.Latex)) {
 				t.Errorf("%s: HTML missing latex for %s", name, f.ID)
 			}
 		}

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 ### Fixed
+- HTML export now escapes formula math. The math was the one field written into the page unescaped, so a formula such as `\sum_{j<k}` reached the browser with a bare `<` that starts a tag and swallows the rest of the formula before KaTeX can render it, and a bare `&` in a matrix row could start an HTML entity. The math is now escaped like every other field, so KaTeX receives the original LaTeX as text and renders inequalities and matrix rows correctly. Regression test `TestHTMLExportEscapesMath` in `internal/render/export_math_escaping_test.go` pins the escaped output; it failed before the fix, when the page contained the raw `\sum_{j<k}`.
 - Negative search budgets are refused instead of silently running unbounded. `MinMemorizeForBounded` now rejects a negative `MaxNodes` or `MaxDuration`, and the `graph` command refuses a negative `--search-nodes` or `--search-timeout` before doing any work, matching the existing refusals for a negative search `--top` and practice `--n`. Zero keeps its documented meaning of no cap. A new test in `internal/graph/budget_validation_test.go` pins both refusals and the zero-budget exact run; it failed before the fix, when a negative budget returned the completed exact search with no error.
 
 ### Added
