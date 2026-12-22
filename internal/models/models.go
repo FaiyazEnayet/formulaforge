@@ -318,7 +318,9 @@ type rawSheet struct {
 // Load parses and validates sheet YAML data.
 //
 // Validation contract: malformed YAML is a parse error, and so is any
-// unknown field (a typo must not silently drop a derivation); a sheet
+// unknown field (a typo must not silently drop a derivation); a file
+// holding more than one YAML document is rejected, because decoding
+// only the first would silently drop every formula in the rest; a sheet
 // with no formulas is rejected ("sheet has no formulas"); every formula
 // needs a non-empty, unique id; every dependency id must exist on the
 // sheet; a formula may not derive from itself; alternative derivation
@@ -338,6 +340,27 @@ func Load(data []byte) (*Sheet, error) {
 	dec.KnownFields(true)
 	if err := dec.Decode(&raw); err != nil && err != io.EOF {
 		return nil, fmt.Errorf("parse sheet: %w", err)
+	} else if err == nil {
+		// A sheet is one document. Anything with content after it,
+		// typically a second document behind a --- separator, must
+		// be refused rather than dropped: decoding only the first
+		// document would silently lose every formula in the rest
+		// from stats, exports, and practice. An empty trailing
+		// document (a bare ---, comments, or the ... end marker)
+		// carries nothing and stays accepted.
+		for {
+			var extra any
+			err := dec.Decode(&extra)
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				return nil, fmt.Errorf("parse sheet: %w", err)
+			}
+			if extra != nil {
+				return nil, fmt.Errorf("parse sheet: file holds more than one YAML document; a sheet is a single document, so merge the formulas into one")
+			}
+		}
 	}
 	s := &Sheet{
 		Course:      raw.Course,
