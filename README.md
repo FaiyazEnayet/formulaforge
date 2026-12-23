@@ -28,6 +28,7 @@ Selecting a formula reveals the concepts that support it, and search and topic f
 - Search and filter eight dashboard sheets, then select a formula to inspect its prerequisites.
 - Explore structural leverage and valid derivability as distinct views of the same graph.
 - Use the coverage view to plan a study sequence around the formulas that unlock the most new material.
+- Tell the graph what you already know with `--prior`: it reports what that knowledge already derives, ranks the best next formulas by what each one actually makes derivable, and narrows a target memorize set to what you do not already have.
 
 ## Method
 
@@ -55,6 +56,7 @@ Dashboard source language: **Go**. Generator: `internal/dashboard/dashboard.go v
 go build -o formulaforge ./cmd/formulaforge
 go test ./...
 ./formulaforge graph phy131
+./formulaforge graph phy131 --prior vel-def,kinematic --target projectile
 ./formulaforge dashboard -o docs/dashboard.html
 ```
 

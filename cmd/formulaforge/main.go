@@ -105,6 +105,22 @@ func newRootCmd() *cobra.Command {
 			if err != nil {
 				fatal(err)
 			}
+			// Prior knowledge is a study input in its own right,
+			// not only a cost-aware planning input: it narrows the
+			// target memorize set to what the student does not
+			// already have, and on its own it reports what is
+			// already derivable and what to learn next.
+			priorSpec, _ := cmd.Flags().GetString("prior")
+			prior := parsePriorSpec(priorSpec)
+			var priorView *graph.PriorView
+			if len(prior) > 0 {
+				view, err := g.PriorView(prior, 5)
+				if err != nil {
+					fatal(err)
+				}
+				priorView = &view
+				prior = view.Known
+			}
 			var tp *targetPlan
 			if tg, _ := cmd.Flags().GetString("target"); tg != "" {
 				var targets []string
@@ -116,7 +132,7 @@ func newRootCmd() *cobra.Command {
 				maxNodes, _ := cmd.Flags().GetInt("search-nodes")
 				maxDur, _ := cmd.Flags().GetDuration("search-timeout")
 				if maxNodes > 0 || maxDur > 0 {
-					res, err := g.MinMemorizeForBounded(context.Background(), targets, nil, graph.SearchBudget{MaxNodes: maxNodes, MaxDuration: maxDur})
+					res, err := g.MinMemorizeForBounded(context.Background(), targets, prior, graph.SearchBudget{MaxNodes: maxNodes, MaxDuration: maxDur})
 					if err != nil {
 						fatal(err)
 					}
@@ -129,11 +145,11 @@ func newRootCmd() *cobra.Command {
 					}
 					tp = &targetPlan{targets: targets, set: res.Set, proof: res.Proof, exact: res.Exact, witness: w, bounded: true, lowerBound: res.LowerBound, upperBound: res.UpperBound, nodesExpanded: res.NodesExpanded, nodesPruned: res.NodesPruned, elapsed: res.Elapsed}
 				} else {
-					ms, err := g.MinMemorizeFor(targets, nil)
+					ms, err := g.MinMemorizeFor(targets, prior)
 					if err != nil {
 						fatal(err)
 					}
-					w, err := g.DerivationWitness(targets, nil, ms)
+					w, err := g.DerivationWitness(targets, prior, ms)
 					if err != nil {
 						fatal(err)
 					}
@@ -178,7 +194,7 @@ func newRootCmd() *cobra.Command {
 				if err != nil {
 					fatal(err)
 				}
-				c, err := planner.Compare(g, tp.targets, nil, nil, perturbations)
+				c, err := planner.Compare(g, tp.targets, prior, nil, perturbations)
 				if err != nil {
 					fatal(err)
 				}
@@ -216,6 +232,9 @@ func newRootCmd() *cobra.Command {
 					},
 					"top_leverage": top,
 				}
+				if priorView != nil {
+					payload["prior_knowledge"] = priorViewJSON(sheet, priorView)
+				}
 				if tp != nil {
 					payload["target_plan"] = witnessJSON(sheet, tp)
 				}
@@ -252,6 +271,9 @@ func newRootCmd() *cobra.Command {
 			for _, id := range st.MinMemorizeSet {
 				f, _ := sheet.ByID(id)
 				fmt.Printf("    - %s\n", f.Name)
+			}
+			if priorView != nil {
+				printPriorView(sheet, priorView)
 			}
 			if tp != nil {
 				if tp.bounded {
@@ -294,7 +316,7 @@ func newRootCmd() *cobra.Command {
 	graphCmd.Flags().String("cost-source", "", "acquisition cost source: user-supplied or empirical (default: the sheet's stated source, else user-supplied)")
 	graphCmd.Flags().String("cost-note", "", "what the acquisition costs represent and where they came from")
 	graphCmd.Flags().Bool("strict-costs", false, "with cost-aware planning: error when a candidate formula has no stated cost, instead of the unit-cost default")
-	graphCmd.Flags().String("prior", "", "with cost-aware planning: comma-separated formula ids already known")
+	graphCmd.Flags().String("prior", "", "comma-separated formula ids already known: reports what they already derive and what to learn next, and narrows a --target memorize set to what is not already known")
 	graphCmd.Flags().String("target-weights", "", "partial coverage only: comma-separated target id=weight pairs; requires --budget")
 	graphCmd.Flags().Float64("budget", 0, "partial coverage only: total acquisition cost budget; maximizes covered target weight within it")
 	graphCmd.Flags().StringP("output", "o", "", "output file for --json")
@@ -684,6 +706,63 @@ func formulaName(sheet *models.Sheet, id string) string {
 	return id
 }
 
+// nameList renders ids as display names, capped so a root that
+// derives half the sheet does not flood the terminal. The JSON
+// output always carries the full lists.
+func nameList(sheet *models.Sheet, ids []string, cap int) string {
+	names := make([]string, 0, len(ids))
+	for _, id := range ids {
+		names = append(names, formulaName(sheet, id))
+	}
+	if cap > 0 && len(names) > cap {
+		return strings.Join(names[:cap], ", ") + fmt.Sprintf(", and %d more", len(names)-cap)
+	}
+	return strings.Join(names, ", ")
+}
+
+// printPriorView prints the study picture from prior knowledge:
+// what is already derivable, what is still out of reach, the best
+// next formulas by exact marginal gain, and the memorize set for
+// the rest of the sheet.
+func printPriorView(sheet *models.Sheet, view *graph.PriorView) {
+	fmt.Printf("  prior knowledge (%d known: %s):\n", len(view.Known), nameList(sheet, view.Known, 10))
+	if len(view.Derivable) > 0 {
+		fmt.Printf("    already derivable (%d): %s\n", len(view.Derivable), nameList(sheet, view.Derivable, 10))
+	} else {
+		fmt.Println("    already derivable (0)")
+	}
+	fmt.Printf("    not yet derivable: %d\n", len(view.Remaining))
+	if len(view.Next) > 0 {
+		fmt.Println("    best next to learn (by what each one makes derivable):")
+		for _, step := range view.Next {
+			fmt.Printf("      - %s: makes %d more derivable\n", formulaName(sheet, step.ID), len(step.Unlocks))
+		}
+	}
+	fmt.Printf("    memorize set for the rest of the sheet (%d): %s\n",
+		len(view.MemorizeRest), nameList(sheet, view.MemorizeRest, 10))
+}
+
+// priorViewJSON renders the prior-knowledge view as structured
+// output with full id lists.
+func priorViewJSON(sheet *models.Sheet, view *graph.PriorView) map[string]any {
+	next := make([]map[string]any, 0, len(view.Next))
+	for _, step := range view.Next {
+		next = append(next, map[string]any{
+			"id":      step.ID,
+			"name":    formulaName(sheet, step.ID),
+			"unlocks": step.Unlocks,
+		})
+	}
+	return map[string]any{
+		"known":              view.Known,
+		"derivable_now":      view.Derivable,
+		"remaining":          view.Remaining,
+		"next_to_learn":      next,
+		"memorize_rest":      view.MemorizeRest,
+		"memorize_rest_size": len(view.MemorizeRest),
+	}
+}
+
 // printWitness prints a derivation witness as ordered rule firings
 // with provenance and statuses, plus the uncertainty flag.
 func printWitness(sheet *models.Sheet, w graph.DerivationWitness) {
@@ -758,6 +837,7 @@ func witnessJSON(sheet *models.Sheet, tp *targetPlan) map[string]any {
 	}
 	return map[string]any{
 		"targets":            tp.targets,
+		"prior":              w.Prior,
 		"memorize_set":       tp.set,
 		"proof":              string(tp.proof),
 		"certified_optimal":  w.CertifiedOptimal(),
@@ -859,8 +939,14 @@ func costAwareOptionsFromFlags(cmd *cobra.Command) costAwareOptions {
 	o.weightsSpec, _ = cmd.Flags().GetString("target-weights")
 	o.budget, _ = cmd.Flags().GetFloat64("budget")
 	o.budgetSet = cmd.Flags().Changed("budget")
+	// Prior knowledge alone does not switch on cost-aware
+	// planning: it is a study input for the graph command (what
+	// is already derivable, what to learn next, and a target set
+	// narrowed to what is not already known). It feeds the
+	// cost-aware and objective planners only when one of their
+	// own flags asks for them.
 	if o.costsSpec != "" || o.source != "" || o.note != "" || o.strict ||
-		o.priorSpec != "" || o.weightsSpec != "" || o.budgetSet {
+		o.weightsSpec != "" || o.budgetSet {
 		o.enabled = true
 	}
 	return o
