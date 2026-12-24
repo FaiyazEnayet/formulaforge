@@ -29,6 +29,7 @@ Selecting a formula reveals the concepts that support it, and search and topic f
 - Explore structural leverage and valid derivability as distinct views of the same graph.
 - Use the coverage view to plan a study sequence around the formulas that unlock the most new material.
 - Tell the graph what you already know with `--prior`: it reports what that knowledge already derives, ranks the best next formulas by what each one actually makes derivable, and narrows a target memorize set to what you do not already have.
+- Bring your own course: every sheet command also accepts a path to your own YAML sheet file, so a course that is not one of the eight built-in sheets needs no fork and no rebuild.
 
 ## Method
 
@@ -59,6 +60,20 @@ go test ./...
 ./formulaforge graph phy131 --prior vel-def,kinematic --target projectile
 ./formulaforge dashboard -o docs/dashboard.html
 ```
+
+## Bring your own sheet
+
+Copy `examples/linear-algebra.yaml`, replace the formulas with your course's, and point any sheet command at the file:
+
+```sh
+./formulaforge graph ./my-course.yaml --target rank-nullity --prior vector,combination
+./formulaforge study-order ./my-course.yaml
+./formulaforge practice ./my-course.yaml --mode derive
+./formulaforge export ./my-course.yaml --format anki
+./formulaforge search span --sheet ./my-course.yaml
+```
+
+A bare name (`phy131`) always means a built-in sheet; an argument ending in `.yaml` or `.yml`, or containing a path separator, is read as a file. Your file gets the same checks as a built-in sheet: unknown fields, unknown dependency ids, duplicate ids, and extra YAML documents are errors that name the file, so a typo cannot silently drop a derivation. Default outputs are named from the file (`my-course.yaml` builds `my-course.html` in the working directory).
 
 ## Technical design
 

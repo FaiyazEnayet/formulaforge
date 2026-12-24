@@ -1,5 +1,6 @@
 // Package models defines the Formula and Sheet data model and loads
-// sheet YAML files (embedded into the binary via go:embed).
+// sheet YAML files: the sheets embedded into the binary via
+// go:embed, and a student's own sheet file named by path.
 package models
 
 import (
@@ -8,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -596,6 +599,84 @@ func SheetSource(name string) ([]byte, string, error) {
 		}
 	}
 	return nil, "", fmt.Errorf("no sheet named %q", name)
+}
+
+// IsSheetPath reports whether a sheet argument names a file rather
+// than one of the embedded sheets. The rule is syntactic and
+// documented, never a guess from the filesystem: an argument ending
+// in .yaml or .yml, or containing a path separator, is a file path;
+// anything else is an embedded sheet name. So `phy131` always means
+// the embedded sheet even if a file called phy131 sits in the
+// working directory, and `./phy131` always means that file.
+func IsSheetPath(arg string) bool {
+	lower := strings.ToLower(arg)
+	if strings.HasSuffix(lower, ".yaml") || strings.HasSuffix(lower, ".yml") {
+		return true
+	}
+	return strings.Contains(arg, "/") || strings.ContainsRune(arg, os.PathSeparator)
+}
+
+// SheetLabel is the short name output files and search results call
+// a sheet: an embedded name unchanged, and a file's base name
+// without its YAML extension. Default outputs are built from the
+// label, so building /some/dir/my-course.yaml writes
+// ./my-course.html in the working directory instead of a doubled
+// name inside /some/dir, and structured output never carries the
+// sheet file's full path.
+func SheetLabel(arg string) string {
+	base := filepath.Base(arg)
+	lower := strings.ToLower(base)
+	for _, ext := range []string{".yaml", ".yml"} {
+		if strings.HasSuffix(lower, ext) {
+			return base[:len(base)-len(ext)]
+		}
+	}
+	return base
+}
+
+// maxSheetFileBytes caps a sheet file read. A sheet is a course
+// outline: the largest embedded sheet is tens of kilobytes, so
+// 32 MiB is generous headroom that still fails fast, with a clear
+// message, when the tool is pointed at a huge file by accident. It
+// is a variable so tests can exercise the cap without writing a
+// 32 MiB fixture.
+var maxSheetFileBytes int64 = 32 << 20
+
+// LoadSheetFile loads a sheet from a YAML file on disk, under the
+// same validation contract as an embedded sheet: strict fields, one
+// document, unique ids, known dependency ids. Every error names the
+// file, so a broken formula or a mistyped path is findable from the
+// message alone.
+func LoadSheetFile(path string) (*Sheet, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("read sheet file %s: %w", path, err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxSheetFileBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read sheet file %s: %w", path, err)
+	}
+	if int64(len(data)) > maxSheetFileBytes {
+		return nil, fmt.Errorf("sheet file %s is larger than %d bytes; a sheet is a course outline, so check the path", path, maxSheetFileBytes)
+	}
+	sheet, err := Load(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return sheet, nil
+}
+
+// LoadSheet resolves a sheet argument: a path (see IsSheetPath)
+// loads that YAML file, and a bare name loads the embedded sheet of
+// that name. This is what lets a student run every sheet command on
+// their own course without forking the repository and rebuilding
+// the binary to embed it.
+func LoadSheet(arg string) (*Sheet, error) {
+	if IsSheetPath(arg) {
+		return LoadSheetFile(arg)
+	}
+	return LoadSheetByName(arg)
 }
 
 // LoadAll loads every embedded sheet keyed by name.
