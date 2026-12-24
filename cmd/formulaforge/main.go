@@ -26,8 +26,11 @@ import (
 	"github.com/FaiyazEnayet/formulaforge/internal/version"
 )
 
+// mustSheet resolves a sheet argument: a bare name is one of the
+// embedded sheets, and a path to a YAML file is the student's own
+// sheet (see models.IsSheetPath for the exact rule).
 func mustSheet(name string) *models.Sheet {
-	s, err := models.LoadSheetByName(name)
+	s, err := models.LoadSheet(name)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
@@ -59,18 +62,19 @@ func newRootCmd() *cobra.Command {
 				s := mustSheet(name)
 				fmt.Printf("%-10s %-8s %s (%d formulas)\n", name, s.Course, s.Title, len(s.Formulas))
 			}
+			fmt.Println("or bring your own sheet: formulaforge graph ./my-course.yaml (see examples/linear-algebra.yaml)")
 		},
 	})
 
 	buildCmd := &cobra.Command{
-		Use:   "build <sheet>",
+		Use:   "build <sheet|file.yaml>",
 		Short: "Render a sheet to printable HTML",
 		Args:  cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			sheet := mustSheet(args[0])
 			out, _ := cmd.Flags().GetString("output")
 			if out == "" {
-				out = args[0] + ".html"
+				out = models.SheetLabel(args[0]) + ".html"
 			}
 			page, err := render.HTML(sheet)
 			if err != nil {
@@ -86,7 +90,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(buildCmd)
 
 	graphCmd := &cobra.Command{
-		Use:   "graph <sheet>",
+		Use:   "graph <sheet|file.yaml>",
 		Short: "Dependency graph stats and centrality",
 		Args:  cobra.ExactArgs(1),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -223,7 +227,7 @@ func newRootCmd() *cobra.Command {
 					top = append(top, map[string]any{"id": e.ID, "unlocks": e.Leverage})
 				}
 				payload := map[string]any{
-					"sheet": args[0], "nodes": nodes, "edges": edges,
+					"sheet": models.SheetLabel(args[0]), "nodes": nodes, "edges": edges,
 					"stats": map[string]any{
 						"nodes": st.Nodes, "edges": st.Edges, "depth": st.Depth,
 						"waves": st.Waves, "roots": st.Roots, "leaves": st.Leaves,
@@ -248,7 +252,7 @@ func newRootCmd() *cobra.Command {
 					payload["objective_policies"] = objectivePolicies
 				}
 				if out == "" {
-					out = args[0] + ".graph.json"
+					out = models.SheetLabel(args[0]) + ".graph.json"
 				}
 				data, _ := json.MarshalIndent(payload, "", "  ")
 				if err := os.WriteFile(out, data, 0o644); err != nil {
@@ -323,7 +327,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(graphCmd)
 
 	root.AddCommand(&cobra.Command{
-		Use:   "study-order <sheet>",
+		Use:   "study-order <sheet|file.yaml>",
 		Short: "Topological study order in waves",
 		Args:  cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
@@ -344,7 +348,7 @@ func newRootCmd() *cobra.Command {
 	})
 
 	exportCmd := &cobra.Command{
-		Use:   "export <sheet>",
+		Use:   "export <sheet|file.yaml>",
 		Short: "Export a sheet (html, pdf, tex, anki)",
 		Args:  cobra.ExactArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
@@ -353,7 +357,7 @@ func newRootCmd() *cobra.Command {
 			out, _ := cmd.Flags().GetString("output")
 			if out == "" {
 				ext := map[string]string{"html": "html", "pdf": "pdf", "tex": "tex", "anki": "tsv"}[format]
-				out = args[0] + "." + ext
+				out = models.SheetLabel(args[0]) + "." + ext
 			}
 			switch format {
 			case "html":
@@ -418,11 +422,21 @@ func newRootCmd() *cobra.Command {
 			}
 			only, _ := cmd.Flags().GetString("sheet")
 			if only != "" {
-				s, ok := sheets[only]
-				if !ok {
+				if models.IsSheetPath(only) {
+					// Restricting search to the student's own
+					// sheet file: hits are labelled by the
+					// file's base name, like every other
+					// output for a sheet file.
+					s, err := models.LoadSheetFile(only)
+					if err != nil {
+						fatal(err)
+					}
+					sheets = map[string]*models.Sheet{models.SheetLabel(only): s}
+				} else if s, ok := sheets[only]; ok {
+					sheets = map[string]*models.Sheet{only: s}
+				} else {
 					fatal(fmt.Errorf("no sheet named %q", only))
 				}
-				sheets = map[string]*models.Sheet{only: s}
 			}
 			top, _ := cmd.Flags().GetInt("top")
 			methodName, _ := cmd.Flags().GetString("method")
@@ -444,7 +458,7 @@ func newRootCmd() *cobra.Command {
 			}
 		},
 	}
-	searchCmd.Flags().String("sheet", "", "restrict to one sheet")
+	searchCmd.Flags().String("sheet", "", "restrict to one sheet: an embedded name or a path to your own sheet YAML file")
 	searchCmd.Flags().Int("top", 10, "max results")
 	searchCmd.Flags().String("method", string(search.DefaultMethod),
 		"ranking method: baseline, normalized-symbols, stemming-synonyms, phrase, bm25, graph-rerank")
@@ -452,7 +466,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(searchCmd)
 
 	practiceCmd := &cobra.Command{
-		Use:   "practice <sheet>",
+		Use:   "practice <sheet|file.yaml>",
 		Short: "Quiz yourself on derivations",
 		Args:  cobra.ExactArgs(1),
 		PreRunE: func(cmd *cobra.Command, args []string) error {

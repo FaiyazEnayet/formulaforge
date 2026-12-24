@@ -1,0 +1,124 @@
+# An example sheet of your own. Copy this file, rename the course,
+# and replace the formulas with your course's. Then run any sheet
+# command on the file:
+#
+#   formulaforge graph ./linear-algebra.yaml
+#   formulaforge graph ./linear-algebra.yaml --target rank-nullity --prior vector,combination
+#   formulaforge practice ./linear-algebra.yaml --mode derive
+#   formulaforge export ./linear-algebra.yaml --format anki
+#   formulaforge search span --sheet ./linear-algebra.yaml
+#
+# Each formula needs a unique id and a name. derives_from lists the
+# prerequisites that together derive it (all of them are needed).
+# Each alt_derives_from entry is an alternative set that also
+# suffices on its own. conceptual_prerequisites are ideas worth
+# learning first; they never count as a derivation. Unknown fields
+# and unknown ids are errors, so a typo cannot silently drop a link.
+
+course: "MATH 211"
+title: "Linear Algebra"
+description: "Vectors, span, independence, bases, and dimension."
+
+formulas:
+  - id: vector
+    name: "Vector"
+    topic: "Vectors"
+    latex: 'v \in \mathbb{R}^n'
+    description: "An ordered list of n numbers, added and scaled componentwise."
+    source: "OpenStax, Elementary Linear Algebra, Section 1.2"
+    conditions: "Components are real numbers; addition and scaling act component by component."
+    tags: [vectors, definition]
+    derives_from: []
+
+  - id: combination
+    name: "Linear combination"
+    topic: "Vectors"
+    latex: 'c_1 v_1 + \dots + c_k v_k'
+    description: "A weighted sum of vectors with real weights."
+    source: "OpenStax, Elementary Linear Algebra, Section 1.3"
+    conditions: "The weights c_i are real numbers and every v_i has the same length."
+    tags: [vectors]
+    derives_from: [vector]
+
+  - id: span
+    name: "Span"
+    topic: "Vectors"
+    latex: '\operatorname{span}(v_1,\dots,v_k) = \{c_1 v_1 + \dots + c_k v_k\}'
+    description: "The set of all linear combinations of a set of vectors."
+    source: "OpenStax, Elementary Linear Algebra, Section 1.3"
+    conditions: "The set is finite; the span of the empty set is the zero vector alone."
+    tags: [vectors, span]
+    derives_from: [combination]
+
+  - id: independence
+    name: "Linear independence"
+    topic: "Independence"
+    latex: 'c_1 v_1 + \dots + c_k v_k = 0 \implies c_1 = \dots = c_k = 0'
+    description: "No vector in the set is a combination of the others."
+    source: "OpenStax, Elementary Linear Algebra, Section 3.3"
+    conditions: "The implication must hold for every choice of real weights."
+    tags: [independence]
+    derives_from: [combination]
+
+  - id: basis
+    name: "Basis"
+    topic: "Bases"
+    latex: '\{v_1,\dots,v_n\} \text{ independent and } \operatorname{span}(v_1,\dots,v_n) = V'
+    description: "An independent set that spans the whole space, so every vector has one coordinate list."
+    source: "OpenStax, Elementary Linear Algebra, Section 3.4"
+    conditions: "Both halves are required: independence alone or spanning alone is not a basis."
+    tags: [basis, dimension]
+    derives_from: [span, independence]
+
+  - id: dimension
+    name: "Dimension"
+    topic: "Bases"
+    latex: '\dim V = n \text{ for any basis } \{v_1,\dots,v_n\}'
+    description: "Every basis of a space has the same number of vectors; that number is the dimension."
+    source: "OpenStax, Elementary Linear Algebra, Section 3.4"
+    conditions: "The space is finite-dimensional, so at least one finite basis exists."
+    tags: [basis, dimension]
+    derives_from: [basis]
+
+  - id: matrix-map
+    name: "Matrix as a linear map"
+    topic: "Linear maps"
+    latex: 'T(x) = Ax, \quad T(u+v) = T(u)+T(v), \quad T(cv) = cT(v)'
+    description: "A matrix acts on vectors and respects addition and scaling."
+    source: "OpenStax, Elementary Linear Algebra, Section 4.2"
+    conditions: "The matrix has as many columns as the input vector has components."
+    tags: [matrices, linear-map]
+    derives_from: [vector, combination]
+
+  - id: rank
+    name: "Rank"
+    topic: "Linear maps"
+    latex: '\operatorname{rank} A = \dim \operatorname{span}(\text{columns of } A)'
+    description: "The dimension of the column space: how many independent directions the output can take."
+    source: "OpenStax, Elementary Linear Algebra, Section 4.6"
+    conditions: "Counted over the real numbers, matching the entries of A."
+    tags: [rank, dimension]
+    derives_from: [span, dimension]
+    alt_derives_from:
+      - [matrix-map, dimension]
+    conceptual_prerequisites: [independence]
+
+  - id: nullity
+    name: "Nullity"
+    topic: "Linear maps"
+    latex: '\operatorname{nullity} A = \dim \{x : Ax = 0\}'
+    description: "The dimension of the solution space of the homogeneous system."
+    source: "OpenStax, Elementary Linear Algebra, Section 4.6"
+    conditions: "The system is homogeneous, with zero on the right-hand side."
+    tags: [nullity, dimension]
+    derives_from: [matrix-map, dimension]
+
+  - id: rank-nullity
+    name: "Rank-nullity theorem"
+    topic: "Linear maps"
+    latex: '\operatorname{rank} A + \operatorname{nullity} A = n'
+    description: "For a matrix with n columns, the output directions and the collapsed directions add up to n."
+    source: "OpenStax, Elementary Linear Algebra, Section 4.6"
+    conditions: "A has n columns; the count is over the real numbers."
+    tags: [rank, nullity, theorem]
+    derives_from: [rank, nullity]
