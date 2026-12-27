@@ -30,6 +30,7 @@ Selecting a formula reveals the concepts that support it, and search and topic f
 - Use the coverage view to plan a study sequence around the formulas that unlock the most new material.
 - Tell the graph what you already know with `--prior`: it reports what that knowledge already derives, ranks the best next formulas by what each one actually makes derivable, and narrows a target memorize set to what you do not already have.
 - Bring your own course: every sheet command also accepts a path to your own YAML sheet file, so a course that is not one of the eight built-in sheets needs no fork and no rebuild.
+- Edit and recompute: apply learn, forget, derivation path, add, and remove edits one at a time, and see exactly which formulas each edit re-evaluated and which ones flipped, with a final state identical to a full recompute.
 
 ## Method
 
@@ -74,6 +75,17 @@ Copy `examples/linear-algebra.yaml`, replace the formulas with your course's, an
 ```
 
 A bare name (`phy131`) always means a built-in sheet; an argument ending in `.yaml` or `.yml`, or containing a path separator, is read as a file. Your file gets the same checks as a built-in sheet: unknown fields, unknown dependency ids, duplicate ids, and extra YAML documents are errors that name the file, so a typo cannot silently drop a derivation. Default outputs are named from the file (`my-course.yaml` builds `my-course.html` in the working directory).
+
+## Edit and recompute
+
+The `recompute` command runs a what-if session over a sheet. Start from what you know, then apply edits in order. Each edit re-evaluates only the edited formula and the formulas that depend on it, and reports that affected set plus the formulas whose derivability flipped. Forgetting a formula falls back to any alternative derivation path that still works. An edit that would close a dependency cycle is rejected with the cycle named in order, and changes nothing. Nothing is written back to the sheet file.
+
+```sh
+./formulaforge recompute phy131 --known vel-def --edit learn:kinematic --edit forget:vel-def
+./formulaforge recompute ./my-course.yaml --known vector --edit paths:span=vector --json
+```
+
+Edit forms are `learn:<id>`, `forget:<id>`, `paths:<id>=<a,b>;<c>` (commas join the prerequisites of one path, semicolons separate alternative paths, and `paths:<id>=` makes the formula a root), `add:<id>` or `add:<id>=<a,b>;<c>`, and `remove:<id>` for a formula nothing references. The engine behind it is `graph.Engine` in `internal/graph/incremental.go`, with the same edits available in code and randomized tests pinning exact parity with a full recompute after every edit.
 
 ## Technical design
 

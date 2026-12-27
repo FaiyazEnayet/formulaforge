@@ -45,13 +45,17 @@ part of the contract:
 - a prerequisite that is not on the sheet: `formula <id> references unknown id: <dep>`
 - an empty alternative path: `formula <id> has an empty alternative derivation path`
 - a formula listing itself as a conceptual prerequisite: `formula <id> lists itself as a conceptual prerequisite`
-- a cycle among the conceptual links: `conceptual prerequisite cycle: <ids>`
+- a cycle among the conceptual links: `conceptual prerequisite cycle: a -> b -> a (each formula lists the next as a conceptual prerequisite)`, naming the cycle in order
+- a member listed twice in one derivation path, two derivation paths holding the same member set, a conceptual prerequisite listed twice, or an empty or repeated tag: each is rejected by name instead of silently deduplicated, because a repeat is almost always a mistyped second entry
+- an id containing whitespace or one of the command line separators `, ; : =`: rejected at load, because such an id could never be named in `--prior`, `--target`, or a recompute edit spec, or would parse as two ids
 - a derivation rule with no matching derivation path: `formula <id> has derivation rule <n> with no matching derivation path`
 - a derivation rule with an unknown status: `formula <id> has invalid derivation rule status: "<status>"`
 
 Sheets are embedded in the binary and addressed by name (`sheets`,
-`graph <sheet>`, and the other CLI commands below). An unknown sheet
-name is an error: `no sheet named "<name>"`, exit status 1.
+`graph <sheet>`, and the other CLI commands below), and every sheet
+command also accepts a path to the student's own YAML sheet file
+under the same validation contract. An unknown sheet name is an
+error: `no sheet named "<name>"`, exit status 1.
 
 ## Derivation semantics
 
@@ -216,13 +220,15 @@ id, as are the conceptual lists. Cost: dominated by sorting,
 
 ### FindCycle / AssertAcyclic
 
-Depth-first search over the union graph (`Children`), with nodes
-visited in sheet order and children in sorted id order. Returns the
-first cycle found as a list of ids that starts and ends with the
-same node, or `nil` when the union graph is acyclic. Cost:
-`O(V + E)`. `AssertAcyclic` wraps it, returning `dependency cycle:
-<ids>` on failure. See "Cycles" below for exactly what a "cycle"
-means here.
+Iterative depth-first search over the union graph (`Children`),
+with nodes visited in sheet order and children in sorted id order.
+Returns the first cycle found as a list of ids in order, starting
+and ending with the same node, or `nil` when the union graph is
+acyclic. Cost: `O(V + E)`. `AssertAcyclic` wraps it in a
+`*CycleError` whose message names the cycle in arrow order,
+`dependency cycle: a -> b -> a (each formula is a prerequisite for
+the next)`. See "Cycles" below for exactly what a "cycle" means
+here.
 
 ### TopoOrder
 
@@ -259,19 +265,23 @@ with ancestor counts. A ranking costs `O(V * (V + E))`.
 
 ### Closure
 
-Repeated passes over all nodes until no pass derives anything new.
-Each pass costs `O(P)`; there are at most `V` productive passes, so
-the worst case is `O(V * P)`. The result is a superset of the
-true-valued input ids, is monotone in the input, and is idempotent.
-`Closure` does not reject cyclic path structures: the fixed point
-is well-defined for any set of paths (see "Cycles").
+Forward chaining over the compiled derivation paths
+(`internal/graph/compiled.go`): each path tracks its unmet
+prerequisites, and a formula fires the moment one of its paths is
+fully known, so a run touches each path and each incidence edge at
+most once, `O(P + I)` for `P` paths and `I` path memberships. The
+result is the same fixed point as rescanning every path until
+nothing changes: a superset of the true-valued input ids, monotone
+in the input, and idempotent. `Closure` does not reject cyclic
+path structures: the fixed point is well-defined for any set of
+paths (see "Cycles").
 
 ### MinMemorizeSet (exact, whole sheet)
 
 Every root that is not already known must be memorized, and the
 roots together derive everything else, so the exact answer is: the
 unknown roots, sorted by id. Cost: one `Closure` plus a scan,
-`O(V * P)`. There is no search involved; the answer is a theorem
+`O(P + I)`. There is no search involved; the answer is a theorem
 about the semantics, not an optimization result.
 
 ### MinMemorizeFor (exact, per target list)
@@ -291,7 +301,7 @@ Search limits: the worst case is exponential in the number of
 unresolved targets and their combined path choices, and there is
 **no internal step, time, or node cap**: the search always runs to
 exact completion. Each search node costs one `Closure`
-(`O(V * P)`). This is a deliberate contract choice (exact answers,
+(`O(P + I)`). This is a deliberate contract choice (exact answers,
 honest cost) with a practical consequence: `MinMemorizeFor` is
 intended for sheet-scale inputs (the eight shipped sheets have 22
 to 51 formulas and answer instantly), and callers pointing it at
@@ -382,6 +392,38 @@ count), the conceptual edge count, depth, wave count, root/leaf
 counts, the top-5 leverage ranking, and `MinMemorizeSet`. Rejects
 cyclic union graphs via `AssertAcyclic`.
 
+### Engine (incremental recompute)
+
+`Engine` (`internal/graph/incremental.go`) keeps a sheet, a known
+set, and the derived state (derivable set, levels, one witness
+path per derived formula) live across edits: learn, forget,
+replace certified derivation paths, add a formula, and remove an
+unreferenced formula. Construction validates the sheet as strictly
+as `models.Load`, rejects a cyclic union graph with a
+`*CycleError`, and computes the initial state in full. Each edit
+is transactional: it is validated first, including a cycle check
+that names the cycle the edit would close, and a rejected edit
+changes nothing. Path edits replace only the certified paths;
+unreviewed paths and their rules are preserved and still grant
+nothing, so an edit can never silently certify a derivation under
+review.
+
+Locality is exact, not approximate. An edit to formula X
+re-evaluates only X and the formulas that transitively depend on
+it, in topological order; every other formula keeps its paths and
+reads only prerequisites outside that cone, so its state cannot
+change. Adding a formula evaluates only the new formula, removing
+an unreferenced formula evaluates nothing, and a no-op edit
+evaluates nothing. The report lists the evaluated formulas, the
+derivability flips, and the level changes, so the affected set is
+checkable. After any edit sequence the engine state equals
+`Closure`, `Levels`, and `Witnesses` computed from scratch on the
+edited sheet and known set; randomized parity tests pin that,
+including forgetting and path removal, where derivability can be
+lost and an alternative path must take over. The `recompute`
+command exposes the same edits on the command line and writes
+nothing back to the sheet file.
+
 ## Witness interpretation
 
 A *witness* for a target is the evidence that a memorize set covers
@@ -443,8 +485,9 @@ not promised by this contract.
 | Levels / Waves / Depth | O(V log V) | n/a |
 | Descendants / Ancestors | O(V + E) | n/a |
 | LeverageRanking / FoundationRanking | O(V * (V + E)) | n/a |
-| Closure | O(V * P) | yes (fixed point) |
-| MinMemorizeSet | O(V * P) | yes |
+| Closure | O(P + I) | yes (fixed point) |
+| Engine.Apply | O(cone paths + cone edges) | yes (equals full recompute) |
+| MinMemorizeSet | O(P + I) | yes |
 | MinMemorizeFor | exponential in unresolved targets/paths | yes |
 | MinMemorizeForBounded | exponential in unresolved targets/paths, capped by budget | yes when complete, bounded otherwise |
 | CoverageCurve | O(V^3 * P) | no (greedy heuristic) |
