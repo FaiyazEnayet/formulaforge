@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -294,6 +295,64 @@ func (s *Sheet) IDs() []string {
 	return ids
 }
 
+// ValidateFormulaID reports whether id can name a formula. An id is
+// how every command line spec addresses a formula (comma separated
+// prior and target lists, and the recompute edit grammar), so an id
+// containing whitespace or one of the spec separators , ; : = would
+// load from YAML and then be impossible to name, or worse, silently
+// parse as two ids. Such ids are rejected at load instead. Other
+// punctuation, such as the dot in a section numbered id like 3.2,
+// stays allowed.
+func ValidateFormulaID(id string) error {
+	if id == "" {
+		return fmt.Errorf("formula id is empty")
+	}
+	for _, r := range id {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || strings.ContainsRune(",;:=", r) {
+			return fmt.Errorf("formula id %q contains %q, which command line specs use as a separator; rename the formula without whitespace or , ; : =", id, r)
+		}
+	}
+	return nil
+}
+
+// Clone returns a deep copy of the sheet: every formula and every
+// slice inside it is copied, and the copy's id index points at the
+// copy's formulas. Editing the clone never changes the original.
+// A nil sheet clones to nil.
+func (s *Sheet) Clone() *Sheet {
+	if s == nil {
+		return nil
+	}
+	out := &Sheet{
+		Course:      s.Course,
+		Title:       s.Title,
+		Description: s.Description,
+		byID:        map[string]*Formula{},
+	}
+	for _, f := range s.Formulas {
+		c := f
+		c.Tags = append([]string(nil), f.Tags...)
+		c.DerivesFrom = append([]string(nil), f.DerivesFrom...)
+		if f.AltDerivesFrom != nil {
+			c.AltDerivesFrom = make([][]string, len(f.AltDerivesFrom))
+			for i, alt := range f.AltDerivesFrom {
+				c.AltDerivesFrom[i] = append([]string(nil), alt...)
+			}
+		}
+		c.ConceptualPrerequisites = append([]string(nil), f.ConceptualPrerequisites...)
+		c.DerivationRules = append([]DerivationRule(nil), f.DerivationRules...)
+		if f.AcquisitionCost != nil {
+			cost := *f.AcquisitionCost
+			c.AcquisitionCost = &cost
+		}
+		out.Formulas = append(out.Formulas, c)
+	}
+	for i := range out.Formulas {
+		out.byID[out.Formulas[i].ID] = &out.Formulas[i]
+	}
+	return out
+}
+
 // Topics returns topics in first-appearance order.
 func (s *Sheet) Topics() []string {
 	var out []string
@@ -325,9 +384,16 @@ type rawSheet struct {
 // holding more than one YAML document is rejected, because decoding
 // only the first would silently drop every formula in the rest; a sheet
 // with no formulas is rejected ("sheet has no formulas"); every formula
-// needs a non-empty, unique id; every dependency id must exist on the
+// needs a non-empty, unique id that command line specs can name (see
+// ValidateFormulaID); every dependency id must exist on the
 // sheet; a formula may not derive from itself; alternative derivation
-// paths must be non-empty. Conceptual prerequisites must also exist on
+// paths must be non-empty; no derivation path may list a member
+// twice, no two derivation paths of one formula may hold the same
+// member set, and conceptual prerequisites and tags may not repeat.
+// Duplicates are rejected rather than silently deduplicated, because
+// a repeated member is almost always a mistyped second member, and
+// quietly dropping it would change what the sheet claims. Conceptual
+// prerequisites must also exist on
 // the sheet, a formula may not list itself as one, and the conceptual
 // links must be acyclic. Every derivation rule needs a matching
 // derivation path and a known status ("reviewed" or "unreviewed";
@@ -380,6 +446,9 @@ func Load(data []byte) (*Sheet, error) {
 		if f.ID == "" {
 			return nil, fmt.Errorf("formula %d has no id", i)
 		}
+		if err := ValidateFormulaID(f.ID); err != nil {
+			return nil, err
+		}
 		if _, dup := s.byID[f.ID]; dup {
 			return nil, fmt.Errorf("duplicate formula id: %s", f.ID)
 		}
@@ -399,21 +468,37 @@ func Load(data []byte) (*Sheet, error) {
 			}
 			return nil
 		}
-		for _, dep := range f.DerivesFrom {
-			if err := checkDep(dep); err != nil {
-				return nil, err
+		// Derivation paths are sets. A member listed twice, or two
+		// paths holding the same member set, is rejected: the graph
+		// layer would otherwise store the duplicate, witnesses would
+		// cite a prerequisite twice, and a mistyped second member
+		// would vanish without a trace.
+		seenPaths := map[string]bool{}
+		for _, path := range f.AllPaths() {
+			seenMembers := map[string]bool{}
+			for _, dep := range path {
+				if err := checkDep(dep); err != nil {
+					return nil, err
+				}
+				if seenMembers[dep] {
+					return nil, fmt.Errorf("formula %s lists %s twice in one derivation path", f.ID, dep)
+				}
+				seenMembers[dep] = true
 			}
+			members := append([]string{}, path...)
+			sort.Strings(members)
+			key := strings.Join(members, "\x00")
+			if seenPaths[key] {
+				return nil, fmt.Errorf("formula %s repeats the derivation path [%s]", f.ID, strings.Join(members, ", "))
+			}
+			seenPaths[key] = true
 		}
 		for _, alt := range f.AltDerivesFrom {
 			if len(alt) == 0 {
 				return nil, fmt.Errorf("formula %s has an empty alternative derivation path", f.ID)
 			}
-			for _, dep := range alt {
-				if err := checkDep(dep); err != nil {
-					return nil, err
-				}
-			}
 		}
+		seenConceptual := map[string]bool{}
 		for _, dep := range f.ConceptualPrerequisites {
 			if dep == f.ID {
 				return nil, fmt.Errorf("formula %s lists itself as a conceptual prerequisite", f.ID)
@@ -421,6 +506,10 @@ func Load(data []byte) (*Sheet, error) {
 			if _, ok := s.byID[dep]; !ok {
 				return nil, fmt.Errorf("formula %s references unknown id: %s", f.ID, dep)
 			}
+			if seenConceptual[dep] {
+				return nil, fmt.Errorf("formula %s lists %s twice as a conceptual prerequisite", f.ID, dep)
+			}
+			seenConceptual[dep] = true
 		}
 		if n := len(f.AllPaths()); len(f.DerivationRules) > n {
 			return nil, fmt.Errorf("formula %s has derivation rule %d with no matching derivation path", f.ID, n)
@@ -435,9 +524,19 @@ func Load(data []byte) (*Sheet, error) {
 		if err := checkAcquisitionCost(f); err != nil {
 			return nil, err
 		}
-		// normalize tags
+		// Normalize tags, rejecting empty and repeated ones: a tag
+		// that trims to nothing, or the same tag twice, is a typo
+		// that search and filters would otherwise carry silently.
+		seenTags := map[string]bool{}
 		for j, t := range f.Tags {
 			f.Tags[j] = strings.TrimSpace(t)
+			if f.Tags[j] == "" {
+				return nil, fmt.Errorf("formula %s has an empty tag", f.ID)
+			}
+			if seenTags[f.Tags[j]] {
+				return nil, fmt.Errorf("formula %s repeats the tag %q", f.ID, f.Tags[j])
+			}
+			seenTags[f.Tags[j]] = true
 		}
 	}
 	if err := checkConceptualCycle(s); err != nil {
@@ -454,6 +553,14 @@ const (
 	AcquisitionCostUserSupplied = "user-supplied"
 	AcquisitionCostEmpirical    = "empirical"
 )
+
+// ValidateAcquisitionCost checks the formula's optional acquisition
+// cost trio, under the same contract Load enforces. It lets code
+// that assembles formulas directly, such as the incremental
+// recompute engine, apply the identical validation.
+func (f *Formula) ValidateAcquisitionCost() error {
+	return checkAcquisitionCost(f)
+}
 
 // checkAcquisitionCost validates one formula's optional acquisition
 // cost trio: a present cost is nonnegative and finite with a known
@@ -512,7 +619,11 @@ func (s *Sheet) AcquisitionCostInputs() (costs map[string]float64, source, note 
 // AssertAcyclic); conceptual links live only in the model, so their
 // cycles are caught here at load time. Nodes are visited in sheet
 // order and links in listed order, so the reported cycle is
-// deterministic for a fixed sheet.
+// deterministic for a fixed sheet, and it names the cycle in order:
+// a -> b means a lists b as a conceptual prerequisite. The walk is
+// iterative, so a sheet with a conceptual chain longer than the
+// goroutine stack still loads or fails with this error instead of
+// crashing the process.
 func checkConceptualCycle(s *Sheet) error {
 	const (
 		white = 0
@@ -520,38 +631,45 @@ func checkConceptualCycle(s *Sheet) error {
 		black = 2
 	)
 	color := map[string]int{}
-	var stack []string
-	var visit func(id string) error
-	visit = func(id string) error {
-		color[id] = gray
-		stack = append(stack, id)
-		f, _ := s.ByID(id)
-		for _, dep := range f.ConceptualPrerequisites {
-			if color[dep] == gray {
+	type frame struct {
+		id   string
+		next int
+	}
+	for _, f := range s.Formulas {
+		if color[f.ID] != white {
+			continue
+		}
+		var stack []frame
+		var path []string
+		color[f.ID] = gray
+		stack = append(stack, frame{id: f.ID})
+		path = append(path, f.ID)
+		for len(stack) > 0 {
+			top := &stack[len(stack)-1]
+			node, _ := s.ByID(top.id)
+			if top.next >= len(node.ConceptualPrerequisites) {
+				color[top.id] = black
+				stack = stack[:len(stack)-1]
+				path = path[:len(path)-1]
+				continue
+			}
+			dep := node.ConceptualPrerequisites[top.next]
+			top.next++
+			switch color[dep] {
+			case gray:
 				idx := 0
-				for i, n := range stack {
+				for i, n := range path {
 					if n == dep {
 						idx = i
 						break
 					}
 				}
-				cycle := append([]string{}, stack[idx:]...)
-				return fmt.Errorf("conceptual prerequisite cycle: %v", append(cycle, dep))
-			}
-			if color[dep] == white {
-				if err := visit(dep); err != nil {
-					return err
-				}
-			}
-		}
-		stack = stack[:len(stack)-1]
-		color[id] = black
-		return nil
-	}
-	for _, f := range s.Formulas {
-		if color[f.ID] == white {
-			if err := visit(f.ID); err != nil {
-				return err
+				cycle := append(append([]string{}, path[idx:]...), dep)
+				return fmt.Errorf("conceptual prerequisite cycle: %s (each formula lists the next as a conceptual prerequisite)", strings.Join(cycle, " -> "))
+			case white:
+				color[dep] = gray
+				stack = append(stack, frame{id: dep})
+				path = append(path, dep)
 			}
 		}
 	}

@@ -31,7 +31,8 @@
 //     formula behaves as a root for derivability and optimization
 //     until the rule is reviewed. Sheets written before typed
 //     relationships have no rules and keep their existing semantics.
-//   - Cycles are union-graph cycles. A cycle that runs only through
+//   - Cycles are union-graph cycles, and every ordering failure
+//     returns a *CycleError naming the cycle formulas in order. A cycle that runs only through
 //     a non-chosen alternative path is still rejected by TopoOrder,
 //     Levels, Waves, Depth and Stats, even when Closure can derive
 //     the whole sheet; sheet authors must keep the union acyclic.
@@ -326,58 +327,92 @@ func (g *Graph) ConceptualDescendants(node string) map[string]bool {
 	return seen
 }
 
-// FindCycle returns node ids forming a cycle, or nil if the graph is acyclic.
+// CycleError is a dependency cycle in the union graph. Cycle names
+// the formulas in order and starts and ends with the same formula:
+// a -> b means a is a prerequisite for b, so following the arrows
+// walks around the loop and back to the start. Every ordering
+// failure in this package returns a *CycleError, so a caller can
+// show the exact loop to break instead of a bare "cycle detected".
+type CycleError struct {
+	Cycle []string
+}
+
+func (e *CycleError) Error() string {
+	return fmt.Sprintf("dependency cycle: %s (each formula is a prerequisite for the next)", joinCycle(e.Cycle))
+}
+
+func joinCycle(cycle []string) string {
+	out := ""
+	for i, id := range cycle {
+		if i > 0 {
+			out += " -> "
+		}
+		out += id
+	}
+	return out
+}
+
+// FindCycle returns node ids forming a cycle, in order, starting
+// and ending with the same node, or nil if the graph is acyclic.
+// Nodes are visited in sheet order and children in sorted id order,
+// so the reported cycle is deterministic for a fixed sheet. The
+// walk is iterative: a sheet whose longest chain exceeds the
+// goroutine stack still gets an answer instead of a crash.
 func (g *Graph) FindCycle() []string {
-	const ( // colors
+	const (
 		white = 0
 		gray  = 1
 		black = 2
 	)
 	color := map[string]int{}
-	for _, n := range g.Nodes {
-		color[n] = white
+	type frame struct {
+		id   string
+		next int
 	}
-	var stack []string
-	var visit func(u string) []string
-	visit = func(u string) []string {
-		color[u] = gray
-		stack = append(stack, u)
-		for _, v := range g.Children[u] {
-			if color[v] == gray {
+	for _, start := range g.Nodes {
+		if color[start] != white {
+			continue
+		}
+		var stack []frame
+		var path []string
+		color[start] = gray
+		stack = append(stack, frame{id: start})
+		path = append(path, start)
+		for len(stack) > 0 {
+			top := &stack[len(stack)-1]
+			if top.next >= len(g.Children[top.id]) {
+				color[top.id] = black
+				stack = stack[:len(stack)-1]
+				path = path[:len(path)-1]
+				continue
+			}
+			v := g.Children[top.id][top.next]
+			top.next++
+			switch color[v] {
+			case gray:
 				idx := 0
-				for i, s := range stack {
-					if s == v {
+				for i, n := range path {
+					if n == v {
 						idx = i
 						break
 					}
 				}
-				cycle := append([]string{}, stack[idx:]...)
-				return append(cycle, v)
-			}
-			if color[v] == white {
-				if hit := visit(v); hit != nil {
-					return hit
-				}
-			}
-		}
-		stack = stack[:len(stack)-1]
-		color[u] = black
-		return nil
-	}
-	for _, n := range g.Nodes {
-		if color[n] == white {
-			if hit := visit(n); hit != nil {
-				return hit
+				return append(append([]string{}, path[idx:]...), v)
+			case white:
+				color[v] = gray
+				stack = append(stack, frame{id: v})
+				path = append(path, v)
 			}
 		}
 	}
 	return nil
 }
 
-// AssertAcyclic returns an error if the graph contains a cycle.
+// AssertAcyclic returns a *CycleError naming the cycle in order if
+// the graph contains one, and nil otherwise.
 func (g *Graph) AssertAcyclic() error {
 	if c := g.FindCycle(); c != nil {
-		return fmt.Errorf("dependency cycle: %v", c)
+		return &CycleError{Cycle: c}
 	}
 	return nil
 }
@@ -409,6 +444,11 @@ func (g *Graph) TopoOrder() ([]string, error) {
 		}
 	}
 	if len(order) != len(g.Nodes) {
+		// Name the loop, not just its existence: the sheet author
+		// needs the exact formulas in order to break the cycle.
+		if c := g.FindCycle(); c != nil {
+			return nil, &CycleError{Cycle: c}
+		}
 		return nil, fmt.Errorf("dependency cycle detected")
 	}
 	return order, nil

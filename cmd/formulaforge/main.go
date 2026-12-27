@@ -620,6 +620,7 @@ func newRootCmd() *cobra.Command {
 	practiceCmd.Flags().String("attempts-dir", "", "with --record-attempts: attempt store directory (default: per-user config dir)")
 	root.AddCommand(practiceCmd)
 	root.AddCommand(newAttemptsCmd())
+	root.AddCommand(newRecomputeCmd())
 
 	dashCmd := &cobra.Command{
 		Use:   "dashboard",
