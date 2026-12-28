@@ -18,7 +18,7 @@ func TestBuildWritesSelfContainedHTML(t *testing.T) {
 	}
 	page := string(data)
 	if len(page) < 1_000_000 {
-		t.Errorf("dashboard too small (%d bytes) — plotly.js may not be inlined", len(page))
+		t.Errorf("dashboard too small (%d bytes); plotly.js may not be inlined", len(page))
 	}
 	for _, want := range []string{
 		"plotly", "PSY 103", "Calculus III", "Classical Physics I", "Foundations of Computer Science I", "Foundations of Computer Science II",

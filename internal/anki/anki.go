@@ -1,7 +1,7 @@
 // Package anki exports a formula sheet as a tab-separated file that
 // Anki imports natively (File > Import). Three columns: Front, Back,
 // Topic. Math uses \( \) / \[ \] delimiters, which Anki renders with
-// its built-in MathJax — no LaTeX installation needed.
+// its built-in MathJax; no LaTeX installation needed.
 //
 // Two rows per formula:
 //  1. "State the formula": name (+ description) on the front, formula on the back.
@@ -70,7 +70,7 @@ func ExportTSV(sheet *models.Sheet, path string) (int, error) {
 		}
 		front := f.Name + prereq
 		if f.Description != "" {
-			front += " — " + f.Description
+			front += " - " + f.Description
 		}
 		back := mathJax(f.Latex)
 		if err := w.Write([]string{front, back, f.Topic}); err != nil {
