@@ -29,7 +29,14 @@ contract a curated formula is complete only when:
   conditions are not.
 - **notation** keys the symbols when they are not self-evident.
 - **units** gives the unit signature where relevant, as plain unit
-  symbols (for example `m/s^2`). Prose in this field is rejected.
+  symbols (for example `m/s^2`, or several outputs as
+  `m/s and m/s^2`). The signature must parse dimensionally through
+  `internal/units`: real units with products, quotients, exponents,
+  and SI prefixes, reducing to exact dimension vectors. Prose in
+  this field, unknown units, and repeated output dimensions are
+  rejected as defects, not gaps. `formulaforge units <sheet>` runs
+  the same parser over a whole sheet and groups formula outputs by
+  dimension.
 
 Provenance is written by hand for each formula. Automatically
 generated filler is a contract violation, not a shortcut.

@@ -30,6 +30,7 @@ Selecting a formula reveals the concepts that support it, and search and topic f
 - Use the coverage view to plan a study sequence around the formulas that unlock the most new material.
 - Tell the graph what you already know with `--prior`: it reports what that knowledge already derives, ranks the best next formulas by what each one actually makes derivable, and narrows a target memorize set to what you do not already have.
 - Bring your own course: every sheet command also accepts a path to your own YAML sheet file, so a course that is not one of the eight built-in sheets needs no fork and no rebuild.
+- Check the units: `formulaforge units phy131` parses every declared unit signature into exact SI dimension vectors, groups formula outputs that share a dimension (torque in N m lands with energy in J, while rad/s stays apart from Hz), and fails on any signature that is prose rather than units. `--expr N --expr "kg m/s^2"` compares expressions directly.
 - Edit and recompute: apply learn, forget, derivation path, add, and remove edits one at a time, and see exactly which formulas each edit re-evaluated and which ones flipped, with a final state identical to a full recompute.
 
 ## Method
@@ -58,6 +59,7 @@ Dashboard source language: **Go**. Generator: `internal/dashboard/dashboard.go v
 go build -o formulaforge ./cmd/formulaforge
 go test ./...
 ./formulaforge graph phy131
+./formulaforge units phy131
 ./formulaforge graph phy131 --prior vel-def,kinematic --target projectile
 ./formulaforge dashboard -o docs/dashboard.html
 ```
@@ -87,6 +89,16 @@ The `recompute` command runs a what-if session over a sheet. Start from what you
 
 Edit forms are `learn:<id>`, `forget:<id>`, `paths:<id>=<a,b>;<c>` (commas join the prerequisites of one path, semicolons separate alternative paths, and `paths:<id>=` makes the formula a root), `add:<id>` or `add:<id>=<a,b>;<c>`, and `remove:<id>` for a formula nothing references. The engine behind it is `graph.Engine` in `internal/graph/incremental.go`, with the same edits available in code and randomized tests pinning exact parity with a full recompute after every edit.
 
+## Dimensional analysis
+
+A formula can declare its output units in the sheet YAML (`units: "kg m/s^2"`, or several outputs as `"m/s and m/s^2"`). The `units` command parses each signature with a real unit grammar (products, quotients, integer, decimal, and fractional exponents, parentheses, SI prefixes with exact scale, and the derived units N, J, W, Pa, Hz, and their peers) into dimension vectors over the seven SI base dimensions plus plane angle. Angle is explicit, so angular frequency in rad/s is not frequency in Hz, while torque in N m and energy in J share a dimension and are grouped together, which is exactly the coincidence dimensional analysis cannot resolve. The decibel parses only standing alone, as the logarithmic ratio it is. A signature that does not parse, including prose such as "velocity is fast", fails the command naming its formula, and the catalog audit holds the shipped sheets to the same parser.
+
+```sh
+./formulaforge units phy131
+./formulaforge units ./my-course.yaml --json
+./formulaforge units --expr N --expr "kg m/s^2" --expr "rad/s" --expr Hz
+```
+
 ## Technical design
 
 A formula can declare one or more derivation paths. Every prerequisite in a path is required; satisfying any alternative path is sufficient. The graph also stores the union of prerequisites for structural topology and leverage. This distinction keeps structural reach and immediate derivability clearly separate for every formula. Conceptual prerequisites are stored separately from derivation paths, so a helpful study hint never grants derivability on its own.
@@ -110,7 +122,7 @@ The dashboard is an exploration tool for authored mathematical relationships: it
 
 ## Code and data
 
-`internal/models/` loads embedded sheets. `internal/graph/` owns dependency semantics and graph algorithms. `internal/search/` handles search. `internal/dashboard/` generates the HTML output.
+`internal/models/` loads embedded sheets. `internal/graph/` owns dependency semantics and graph algorithms. `internal/units/` owns dimensional analysis of declared unit signatures. `internal/search/` handles search. `internal/dashboard/` generates the HTML output.
 
 
 ## Limitations
