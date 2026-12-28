@@ -621,6 +621,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(practiceCmd)
 	root.AddCommand(newAttemptsCmd())
 	root.AddCommand(newRecomputeCmd())
+	root.AddCommand(newUnitsCmd())
 
 	dashCmd := &cobra.Command{
 		Use:   "dashboard",

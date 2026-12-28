@@ -21,6 +21,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/FaiyazEnayet/formulaforge/internal/models"
+	"github.com/FaiyazEnayet/formulaforge/internal/units"
 )
 
 // Finding classes reported by the audit.
@@ -58,7 +59,6 @@ func ParseProvenance(data []byte) (Provenance, error) {
 
 var (
 	sectionRe = regexp.MustCompile(`(?i)(§|\bsection\b|\bsec\.\b|\bchapter\b|\bch\.\b|\btheorem\b|\bexample\b|\bexercise\b)`)
-	unitsRe   = regexp.MustCompile(`^[A-Za-z0-9 /·^()\-]+$`)
 )
 
 var placeholderWords = map[string]bool{
@@ -94,8 +94,10 @@ func (p Provenance) Problems(requireConditions bool) []string {
 			out = append(out, "missing conditions")
 		}
 	}
-	if u := strings.TrimSpace(p.Units); u != "" && !unitsRe.MatchString(u) {
-		out = append(out, "units is not a unit signature")
+	if u := strings.TrimSpace(p.Units); u != "" {
+		if _, err := units.ParseSignature(u); err != nil {
+			out = append(out, fmt.Sprintf("units is not a unit signature: %v", err))
+		}
 	}
 	return out
 }
@@ -367,12 +369,14 @@ func AuditCatalog() ([]Finding, error) {
 	return out, nil
 }
 
-// Defects returns only the content-defect findings (invalid LaTeX and
-// doubled backslashes), dropping provenance gaps.
+// Defects returns only the content-defect findings (invalid LaTeX,
+// doubled backslashes, and invalid provenance such as a units field
+// that does not parse as a unit signature), dropping provenance
+// gaps, which are incomplete rather than wrong.
 func Defects(findings []Finding) []Finding {
 	var out []Finding
 	for _, f := range findings {
-		if f.Class == ClassDoubledBackslash || f.Class == ClassInvalidLatex {
+		if f.Class == ClassDoubledBackslash || f.Class == ClassInvalidLatex || f.Class == ClassInvalidProvenance {
 			out = append(out, f)
 		}
 	}
