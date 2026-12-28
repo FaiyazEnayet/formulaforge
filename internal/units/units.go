@@ -192,7 +192,11 @@ func (d Dimension) Pow(num, den int) (Dimension, error) {
 	for i := range out.exp {
 		out.exp[i] = d.exp[i].mul(p)
 	}
-	out.scale = ratPow(d.scaleRat(), p)
+	scale, err := ratPow(d.scaleRat(), p)
+	if err != nil {
+		return Dimension{}, err
+	}
+	out.scale = scale
 	return out, nil
 }
 
@@ -200,31 +204,39 @@ func (d Dimension) Pow(num, den int) (Dimension, error) {
 // the unit table are powers of ten or small integers, so integer
 // powers are exact; a fractional power of a non-perfect-power scale
 // has no exact rational value and falls back to the nearest rational
-// with denominator capped, which only affects Scale, never the
-// dimension exponents that equality of kind depends on.
-func ratPow(r *big.Rat, p frac) *big.Rat {
+// float approximation, which only affects Scale, never the dimension
+// exponents that equality of kind depends on. Non-finite results
+// return an error rather than silently falling back to 1.
+func ratPow(r *big.Rat, p frac) (*big.Rat, error) {
 	if p.isZero() {
-		return big.NewRat(1, 1)
+		return big.NewRat(1, 1), nil
 	}
 	if p.d == 1 {
 		out := big.NewRat(1, 1)
 		base := new(big.Rat).Set(r)
 		n := p.n
 		if n < 0 {
+			if base.Sign() == 0 {
+				return nil, fmt.Errorf("cannot raise zero scale to negative power %d", p.n)
+			}
 			base.Inv(base)
 			n = -n
 		}
 		for ; n > 0; n-- {
 			out.Mul(out, base)
 		}
-		return out
+		return out, nil
 	}
 	f, _ := r.Float64()
-	approx := new(big.Rat).SetFloat64(powFloat(f, float64(p.n)/float64(p.d)))
-	if approx == nil {
-		return big.NewRat(1, 1)
+	val := powFloat(f, float64(p.n)/float64(p.d))
+	if math.IsNaN(val) || math.IsInf(val, 0) {
+		return nil, fmt.Errorf("scale %s raised to %s is not finite", r.RatString(), p)
 	}
-	return approx
+	approx := new(big.Rat).SetFloat64(val)
+	if approx == nil {
+		return nil, fmt.Errorf("scale %s raised to %s cannot be represented as a rational", r.RatString(), p)
+	}
+	return approx, nil
 }
 
 func powFloat(base, exp float64) float64 { return math.Pow(base, exp) }
@@ -394,7 +406,8 @@ func lookupUnit(name string) (Dimension, bool) {
 		if !ok {
 			continue
 		}
-		if u, ok := unitTable[rest]; ok && !u.log {
+		// SI forbids double prefixes on kg (write g or Mg instead).
+		if u, ok := unitTable[rest]; ok && !u.log && rest != "kg" {
 			d := u.dimension()
 			d.scale = new(big.Rat).Mul(scale, d.scaleRat())
 			return d, true

@@ -290,3 +290,47 @@ func TestAnalyzeSheetNamesBadSignatures(t *testing.T) {
 		t.Errorf("error does not name the formula: %v", r.Errors)
 	}
 }
+
+func TestRejectsPrefixedKilogram(t *testing.T) {
+	for _, expr := range []string{"mkg", "kkg", "Mkg", "dkg", "dakg", "µkg", "nkg"} {
+		if d, err := Parse(expr); err == nil {
+			t.Errorf("Parse(%q) = %s, want error", expr, d)
+		}
+	}
+	for expr, want := range map[string]string{
+		"kg": "1",
+		"g":  "1/1000",
+		"mg": "1/1000000",
+		"Mg": "1000",
+	} {
+		if got := mustParse(t, expr).Scale().RatString(); got != want {
+			t.Errorf("%s scale = %s, want %s", expr, got, want)
+		}
+	}
+}
+
+func TestRatPowRejectsNonFinite(t *testing.T) {
+	// 10^400 overflows float64 to +Inf when converted for a fractional root.
+	huge := new(big.Rat).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(400), nil))
+	if got, err := ratPow(huge, fracOf(1, 2)); err == nil {
+		t.Errorf("ratPow(10^400, 1/2) = %s, want error", got.RatString())
+	}
+	if got, err := ratPow(big.NewRat(-1, 1), fracOf(1, 2)); err == nil {
+		t.Errorf("ratPow(-1, 1/2) = %s, want error", got.RatString())
+	}
+	if got, err := ratPow(big.NewRat(0, 1), fracOf(-1, 1)); err == nil {
+		t.Errorf("ratPow(0, -1) = %s, want error", got.RatString())
+	}
+	d := dimensionless()
+	d.scale = huge
+	if _, err := d.Pow(1, 2); err == nil {
+		t.Error("Dimension.Pow propagated nil error for non-finite scale")
+	}
+	root, err := ratPow(big.NewRat(100, 1), fracOf(1, 2))
+	if err != nil {
+		t.Fatalf("ratPow(100, 1/2): %v", err)
+	}
+	if root.Cmp(big.NewRat(10, 1)) != 0 {
+		t.Errorf("ratPow(100, 1/2) = %s, want 10", root.RatString())
+	}
+}
