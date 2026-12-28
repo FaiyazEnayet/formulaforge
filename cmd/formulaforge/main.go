@@ -382,13 +382,13 @@ func newRootCmd() *cobra.Command {
 				if err != nil {
 					fatal(err)
 				}
-				fmt.Printf("  pages: %d — %s\n", info.Pages, info.Note)
+				fmt.Printf("  pages: %d - %s\n", info.Pages, info.Note)
 			case "anki":
 				rows, err := anki.ExportTSV(sheet, out)
 				if err != nil {
 					fatal(err)
 				}
-				fmt.Printf("  rows: %d (Front/Back/Topic — import via Anki > File > Import)\n", rows)
+				fmt.Printf("  rows: %d (Front/Back/Topic; import via Anki > File > Import)\n", rows)
 			default:
 				fatal(fmt.Errorf("unknown format: %s (html, pdf, tex, anki)", format))
 			}
