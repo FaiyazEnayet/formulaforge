@@ -17,7 +17,7 @@ formulas:
     name: "Median"
     topic: "Descriptive statistics"
     latex: '\text{middle value of the ordered scores}'
-    description: "The 50th percentile. Resistant to skew — the better center for income-like data."
+    description: "The 50th percentile. Resistant to skew; the better center for income-like data."
     source: "OpenStax Introductory Statistics, Section 2.3 (Measures of the Center of the Data)"
     conditions: "the scores must be ordered first; for an even number of scores, the median is the average of the two middle values"
     tags: [definition, central-tendency]

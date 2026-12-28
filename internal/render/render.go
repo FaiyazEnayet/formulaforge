@@ -4,7 +4,7 @@
 //     "builds on" chips linking each formula to its prerequisites.
 //   - LaTeX: compilable .tex document (run pdflatex yourself).
 //   - PDF: paginated PDF via gofpdf. Math is shown as LaTeX source in
-//     monospace — gofpdf has no TeX engine, so this is a clean reading
+//     monospace: gofpdf has no TeX engine, so this is a clean reading
 //     copy, not typeset math. Use the .tex export for real typesetting.
 package render
 
@@ -105,7 +105,7 @@ func HTML(sheet *models.Sheet) (string, error) {
 	var b strings.Builder
 	b.WriteString("<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'>\n")
 	b.WriteString("<meta name='viewport' content='width=device-width, initial-scale=1'>\n")
-	b.WriteString("<title>" + html.EscapeString(sheet.Title) + " — formulaforge</title>\n")
+	b.WriteString("<title>" + html.EscapeString(sheet.Title) + " - formulaforge</title>\n")
 	b.WriteString("<link rel='stylesheet' href='" + katexCSS + "'>\n")
 	b.WriteString("<script defer src='" + katexJS + "'></script>\n")
 	b.WriteString("<script defer src='" + katexAuto + "'></script>\n")
@@ -169,7 +169,7 @@ func HTML(sheet *models.Sheet) (string, error) {
 				}
 				b.WriteString("\n")
 			} else if isRoot {
-				b.WriteString("Foundation formula — learn first\n")
+				b.WriteString("Foundation formula: learn first\n")
 			}
 			if len(unrev) > 0 {
 				b.WriteString("Derivation under review: ")
@@ -191,7 +191,7 @@ func HTML(sheet *models.Sheet) (string, error) {
 			b.WriteString("</div></div>\n")
 		}
 	}
-	b.WriteString("<footer>Built with formulaforge — write sheets in YAML + LaTeX, study the dependency graph.</footer>\n")
+	b.WriteString("<footer>Built with formulaforge: write sheets in YAML + LaTeX, study the dependency graph.</footer>\n")
 	b.WriteString("</body></html>\n")
 	return b.String(), nil
 }
@@ -349,7 +349,7 @@ func PDF(sheet *models.Sheet, path string) (PDFInfo, error) {
 		return PDFInfo{}, err
 	}
 	pdf := gofpdf.New("P", "mm", "Letter", "")
-	pdf.SetTitle(sheet.Title+" — formulaforge", true)
+	pdf.SetTitle(sheet.Title+" - formulaforge", true)
 	pdf.SetAuthor("formulaforge", true)
 
 	// title page

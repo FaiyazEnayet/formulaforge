@@ -182,7 +182,7 @@ func Build(sheetName, out string) error {
 			dc.DrawStringAnchored("formulaforge", W/2, H/2-20, 0.5, 0.5)
 			fonts.set(dc, fontSize, false)
 			dc.SetColor(subColor)
-			dc.DrawStringAnchored(fmt.Sprintf("%s — every formula, mapped by what it builds on", sheet.Course), W/2, H/2+25, 0.5, 0.5)
+			dc.DrawStringAnchored(fmt.Sprintf("%s: every formula, mapped by what it builds on", sheet.Course), W/2, H/2+25, 0.5, 0.5)
 		} else {
 			vis := visibleAt(f)
 			finale := f >= finaleStart
