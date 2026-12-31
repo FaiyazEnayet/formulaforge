@@ -244,11 +244,11 @@ func TestCatalogSignaturesParseAndGroup(t *testing.T) {
 		}
 		total += r.WithUnits
 	}
-	if total != 49 {
-		t.Errorf("catalog formulas with units = %d, want 49", total)
+	if total != 51 {
+		t.Errorf("catalog formulas with units = %d, want 51", total)
 	}
 	phy := AnalyzeSheet(all["phy131"])
-	if phy.WithUnits != 49 || phy.WithoutUnit != len(all["phy131"].Formulas)-49 {
+	if phy.WithUnits != 51 || phy.WithoutUnit != len(all["phy131"].Formulas)-51 {
 		t.Errorf("phy131 with/without = %d/%d", phy.WithUnits, phy.WithoutUnit)
 	}
 	groupOf := func(id string) *Group {
