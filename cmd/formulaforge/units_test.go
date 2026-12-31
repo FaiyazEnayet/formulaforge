@@ -26,7 +26,7 @@ func TestUnitsCommandSheet(t *testing.T) {
 		t.Fatalf("units phy131: %v\n%s", err, out)
 	}
 	for _, want := range []string{
-		"49 formulas declare units, 2 do not",
+		"51 formulas declare units, 0 do not",
 		"newton2: kg m/s^2 -> kg m s^-2 [M L T^-2]",
 		"weight: N -> kg m s^-2 [M L T^-2]",
 		"torque: N m -> kg m^2 s^-2 [M L^2 T^-2]",
@@ -63,7 +63,7 @@ func TestUnitsCommandExprAndJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &payload); err != nil {
 		t.Fatalf("json: %v", err)
 	}
-	if payload.WithUnits != 49 || len(payload.Errors) != 0 {
+	if payload.WithUnits != 51 || len(payload.Errors) != 0 {
 		t.Errorf("payload with_units=%d errors=%v", payload.WithUnits, payload.Errors)
 	}
 	found := false

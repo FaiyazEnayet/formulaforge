@@ -500,6 +500,7 @@ formulas:
     description: "Kelvin is the physics scale: zero is absolute zero, and the gas laws need it."
     source: "OpenStax University Physics Volume 2, Section 1.2 (Thermometers and Temperature Scales)"
     conditions: "the Celsius and Fahrenheit scales are anchored to the freezing and boiling points of water at atmospheric pressure; kelvin shares the Celsius increment, with zero at absolute zero"
+    units: "K"
     tags: [definition]
     derives_from: []
 
@@ -555,6 +556,7 @@ formulas:
     description: "No heat engine can beat this. Real engines do worse; the gap is friction and irreversibility."
     source: "OpenStax University Physics Volume 2, Section 4.4 (The Carnot Cycle)"
     conditions: "the engine exchanges heat with two reservoirs at absolute temperatures T_H and T_C in kelvin; the bound is attained only by a reversible (Carnot) cycle"
+    units: "1"
     tags: [thermo]
     derives_from: [first-law]
 
