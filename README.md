@@ -133,6 +133,17 @@ The dashboard is an exploration tool for authored mathematical relationships: it
 `internal/models/` loads embedded sheets. `internal/graph/` owns dependency semantics and graph algorithms. `internal/units/` owns dimensional analysis of declared unit signatures. `internal/search/` handles search. `internal/dashboard/` generates the HTML output.
 
 
+## Package
+
+Run formulaforge from the published container image `ghcr.io/faiyazenayet/formulaforge` or download a prebuilt cross-platform binary from the [`v1.5.0` release](https://github.com/FaiyazEnayet/formulaforge/releases/tag/v1.5.0).
+
+```sh
+docker pull ghcr.io/faiyazenayet/formulaforge:latest
+docker run --rm ghcr.io/faiyazenayet/formulaforge:latest --help
+```
+
+Read the full [package manual](PACKAGE.md) for registry authentication, platform downloads, checksums, and source builds.
+
 ## Limitations
 
 - Derivability follows the derivation paths: a structural descendant becomes derivable once a full path of prerequisites is satisfied.
