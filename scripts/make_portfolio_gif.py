@@ -12,11 +12,9 @@ from PIL import Image,ImageDraw,ImageFont
 from fontTools.ttLib import TTFont
 
 def main(root=None):
- root=Path(root or Path(__file__).resolve().parents[1]);support=root/'portfolio_ui'
- if not (support/'showcase-data.json').exists():support=root/'scripts'
+ root=Path(root or Path(__file__).resolve().parents[1]);support=root/'scripts'
  d=json.loads((support/'showcase-data.json').read_text(encoding='utf8'));c=d['design'];repo=d['repo'];bg,surface,ink,muted,accent,line=c['colors'];series=c['series']
- fontpath=root/'portfolio_ui/fonts.json'
- if not fontpath.exists():fontpath=root/'scripts/showcase-fonts.json'
+ fontpath=support/'showcase-fonts.json'
  fonts=json.loads(fontpath.read_text(encoding='utf8'));cache=root/'.cache/showcase-fonts';cache.mkdir(parents=True,exist_ok=True)
  def font(family):
   p=cache/(family.replace(' ','')+'.ttf')
