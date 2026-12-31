@@ -23,6 +23,14 @@ FormulaForge turns a formula sheet into a searchable dependency model. It shows 
 
 Selecting a formula reveals the concepts that support it, and search and topic filters keep a large sheet navigable. The model keeps structural reach, valid derivability and memorization strategy as distinct views, so each question gets a direct answer from the graph.
 
+```text
+$ formulaforge units --expr N --expr "kg m/s^2" --expr "rad/s" --expr Hz
+N = kg m s^-2  [M L T^-2]
+kg m/s^2 = kg m s^-2  [M L T^-2]  same dimension as N
+rad/s = s^-1 rad  [T^-1 ∠]  different dimension from N
+Hz = s^-1  [T^-1]  different dimension from N
+```
+
 ## Explore
 
 - Search and filter eight dashboard sheets, then select a formula to inspect its prerequisites.
