@@ -54,11 +54,11 @@ Sheets declare formulas and derivation paths in YAML. A path requires all its pr
 | Coverage curve | Engine-generated greedy heuristic; PHY 131 coverage at K=1 is 0.3922, and at K=6 is 0.9216 |
 | Target-set solver | Exact branch and bound; exponential worst-case complexity |
 
-The PHY 131 showcase in `scripts/showcase-data.json` is exported by the Go engine. The dashboard computes its sheet payload through the same derivation closure, so coverage follows the conjunctive prerequisite rules directly from the engine.
+The PHY 131 showcase in `scripts/showcase-data.json` is exported by the engine. The dashboard computes its sheet payload through the same derivation closure, so coverage follows the conjunctive prerequisite rules directly from the engine.
 
 ## Updating this project
 
-Dashboard source language: **Go**. Generator: `internal/dashboard/dashboard.go via the Go CLI`. The local interactive output is `docs/dashboard.html`.
+Generator: `internal/dashboard/dashboard.go` via the CLI. The local interactive output is `docs/dashboard.html`.
 
 ## Run locally
 
