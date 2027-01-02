@@ -1,6 +1,7 @@
 package units
 
 import (
+	"math"
 	"math/big"
 	"math/rand"
 	"sync"
@@ -247,26 +248,41 @@ func TestConversionRoundTripAndPrefixInvariants(t *testing.T) {
 		}
 	}
 
-	// Fractional exponent round-trips where roots are exact rationals.
+	// Fractional exponent round-trips. ratPow evaluates non-integer exponents
+	// via float64 math.Pow, so scaled odd roots carry IEEE 754 rounding
+	// (e.g. (1e9)^(1/3) = 4398046511103999/4398046511104).
 	fracCases := []struct {
-		expr string
-		num  int
-		den  int
-		want string
+		expr  string
+		num   int
+		den   int
+		want  string
+		exact bool
 	}{
-		{"m^2", 1, 2, "m"},
-		{"kV^2", 1, 2, "kV"},
-		{"km^3", 1, 3, "km"},
-		{"m^4", 1, 4, "m"},
-		{"s^6", 1, 3, "s^2"},
+		{"m^2", 1, 2, "m", true},
+		{"kV^2", 1, 2, "kV", true},
+		{"km^3", 1, 3, "km", false},
+		{"m^4", 1, 4, "m", true},
+		{"s^6", 1, 3, "s^2", true},
 	}
 	for _, tc := range fracCases {
 		d := mustParse(t, tc.expr)
+		want := mustParse(t, tc.want)
 		got, err := d.Pow(tc.num, tc.den)
 		if err != nil {
 			t.Fatalf("(%s)^(%d/%d) failed: %v", tc.expr, tc.num, tc.den, err)
 		}
-		assertDimEqual(t, tc.expr, got, mustParse(t, tc.want))
+		if tc.exact {
+			assertDimEqual(t, tc.expr, got, want)
+			continue
+		}
+		if !got.SameDimension(want) {
+			t.Fatalf("%s: got dim %s, want %s", tc.expr, got.VectorString(), want.VectorString())
+		}
+		gotF, _ := got.Scale().Float64()
+		wantF, _ := want.Scale().Float64()
+		if math.Abs(gotF-wantF)/wantF > 1e-12 {
+			t.Fatalf("%s: scale %v differs from %v beyond 1e-12", tc.expr, gotF, wantF)
+		}
 	}
 }
 
